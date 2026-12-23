@@ -1,10 +1,13 @@
-# local-identity-loop
+# Local Front Door AI — Free Local Face Recognition & Smart Door Unlock
 
+[![Tests](https://github.com/kaswani29/local-front-door-ai/actions/workflows/tests.yml/badge.svg)](https://github.com/kaswani29/local-front-door-ai/actions/workflows/tests.yml)
 ![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776ab)
 ![License Apache 2.0](https://img.shields.io/badge/license-Apache--2.0-276749)
 ![Core dependencies zero](https://img.shields.io/badge/core_dependencies-0-276749)
 
-**Recognize repeat visitors, review proposed identities, and measure which arrival signal was first.** Run the core 100% locally with Python and SQLite. No cloud fees, subscription, camera, or model download is needed for the demo.
+**A $0-subscription local alternative to Wyze Cam Unlimited / Friendly Faces + smart door lock arrival automation** — works with **Wyze (`docker-wyze-bridge`)**, **Frigate**, or any **RTSP camera** plus **Home Assistant** and **HomeKit** smart locks.
+
+Recognize repeat visitors with diversity-gated self-learning face embeddings, review proposed Wi-Fi + face identities, and measure which arrival signal fired first — 100% locally in Python and SQLite. No cloud fees, subscription, camera, or model download is needed for the demo.
 
 A phone returns after a confirmed absence. A camera sees a face. Which signal arrived first? Is the face familiar? Should the two observations be linked? The loop keeps these decisions separate. Only an explicit access policy can authorize a lock command.
 

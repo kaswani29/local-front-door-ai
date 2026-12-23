@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "local-identity-loop"
 version = "0.1.0"
-description = "Local face, presence, reviewed enrollment and arrival safety primitives"
+description = "Local front-door face recognition, Wi-Fi/BLE presence fusion, reviewed enrollment, and fail-closed smart door unlock primitives for Wyze, Frigate, Home Assistant, and HomeKit"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "Apache-2.0"
@@ -22,6 +22,7 @@ yaml = ["PyYAML>=6"]
 all = ["local-identity-loop[vision,homekit,mdns,mqtt,yaml]"]
 
 [project.scripts]
+local-front-door-ai = "local_identity_loop.cli:main"
 local-identity-loop = "local_identity_loop.cli:main"
 
 [tool.setuptools.packages.find]
