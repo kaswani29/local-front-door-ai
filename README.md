@@ -1,0 +1,178 @@
+# local-identity-loop
+
+![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776ab)
+![License Apache 2.0](https://img.shields.io/badge/license-Apache--2.0-276749)
+![Core dependencies zero](https://img.shields.io/badge/core_dependencies-0-276749)
+
+**Recognize repeat visitors, review proposed identities, and measure which arrival signal was first.** Run the core 100% locally with Python and SQLite. No cloud fees, subscription, camera, or model download is needed for the demo.
+
+A phone returns after a confirmed absence. A camera sees a face. Which signal arrived first? Is the face familiar? Should the two observations be linked? The loop keeps these decisions separate. Only an explicit access policy can authorize a lock command.
+
+- **Private by design.** Device identifiers are keyed locally. The built-in stores persist zero raw MAC addresses. Embeddings and visit histories are still sensitive.
+- **Conservative departures, fast returns.** A live reply can accelerate a confirmed return. A silent LAN never overrides a home decision.
+- **Human review.** Approving a suggestion links identity evidence. It grants no lock access, even with the resident role.
+- **Fail-closed actuation.** Empty allowlist, visual unlock off, dry-run by default. The CLI has no physical unlock command.
+
+## Try it in under a minute
+
+From the repository root with Python 3.10 or later, run
+
+```sh
+python3 examples/demo_synthetic.py
+```
+
+The walkthrough uses seeded synthetic 512-dimensional vectors and a temporary directory. It skips a near-duplicate, learns a new angle, pairs a fictional visitor with a phone, and approves the suggestion. The simulated resident return ends in `dry_run_would_unlock`. The six rows in the scorecard are offsets from the first observation, even when it precedes the trip reference time.
+
+## Architecture
+
+```mermaid
+flowchart TD
+    Camera["Camera or NVR"] --> Pin["Optional pinned RTSPS relay"]
+    Camera --> Feed["Frigate MQTT snapshots or decoded frames"]
+    Pin --> Feed
+    Feed --> Embed["InsightFace on CUDA, CoreML or CPU"]
+    Embed --> Gallery["SQLite face gallery and Visitor clusters"]
+    Primary["Router callback or Home Assistant"] --> History["HMAC device history"]
+    LAN["ARP, NDP and mDNS with live probes"] --> Tracker["Asymmetric presence tracker"]
+    History --> Tracker
+    History --> Review["Visit and face correlation"]
+    Gallery --> Review
+    Extra["Optional BLE and schedule hints"] --> Review
+    Review --> Human["Human approval or dismissal"]
+    Human --> Profiles["Device profiles"]
+    Human --> Gallery
+    Profiles --> Tracker
+    Tracker --> Guard["Arrival guard"]
+    Gallery --> Guard
+    Motion["Approach and departure events"] --> Guard
+    Policy["Explicit allowlist and final revalidation"] --> Guard
+    Guard --> Lock["Dry-run or explicitly wired actuator"]
+    Guard --> Report["Six-signal trip scorecard"]
+    Sensors["BLE and indoor measurements"] --> Report
+```
+
+This is a Python toolkit with a collection worker. `watch` samples presence, scans for proposals, and optionally consumes Frigate person snapshots. Supply camera approach events, indoor observations, BLE evidence, and a live safety callback in your own controller to use the guard and scorecard. The worker never starts a lock controller.
+
+## Mix & Match — Use Standalone or Swap Any Layer
+
+| Layer | Use it independently | Integration choices |
+|---|---|---|
+| `face_gallery` | Store normalized 512-float vectors, name clusters, relabel sightings | Bring embeddings or use `InsightFaceEmbedder` |
+| `secure_rtsp` | Copy the single stdlib file into a video service | Pinned RTSPS, optional on-link DHCP rediscovery |
+| `presence` | Feed timestamped online/offline samples into `evaluate_history` | Home Assistant, router callback, LAN probe, mDNS refresh |
+| `auto_enroll` | Correlate visits with unnamed faces and review a graph | CLI or a user-configured webhook, optional BLE and schedules |
+| `guard` | Poll an arrival state machine with known events | Dry-Run ↔ Home Assistant REST/MQTT ↔ HomeKit |
+| Camera/NVR | Supply decoded BGR frames or snapshots | docker-wyze-bridge ↔ Frigate ↔ direct RTSP via your decoder |
+| ONNX Runtime | Inspect available execution providers | CUDA → CoreML → CPU fallback |
+| `scorecard` | Store trips and compare detection latency and hit rates | Camera, LAN, primary provider, BLE, indoor sensor, face |
+
+## How it compares
+
+Prices below are US annual list prices from the linked publishers and may change. These tools can work together. The comparison describes their documented focus and where this package fits.
+
+| Project or plan | What it provides | What this loop adds |
+|---|---|---|
+| **local-identity-loop** · $0 subscription | Local, keyed device history, reviewed Wi-Fi + face enrollment, diversity-gated continuous learning | Asymmetric away/fast-arrival guard, six-signal timing, pinned RTSPS and MAC-verified DHCP rediscovery in one toolkit |
+| [Wyze Cam Unlimited](https://www.wyze.com/pages/compare) · $99.99/yr | Managed camera plan with Friendly Faces and cloud recording | A local gallery with retained anchors, device correlation and independent access decisions |
+| [Frigate 0.16](https://github.com/blakeblackshear/frigate/releases/tag/v0.16.0) · free, optional [Frigate+](https://frigate.video/plus/) · $50/yr | Local NVR, [face recognition](https://docs.frigate.video/configuration/face_recognition/) and optional custom object models | Consume MQTT snapshots, review cross-signal suggestions and compare return timing across sensors |
+| [Double Take](https://github.com/jakowenko/double-take) | Unified UI and API for facial recognition and training | Embedding diversity checks, keyed visit graph and an explicit arrival guard |
+| [CompreFace](https://github.com/exadel-inc/CompreFace) | Self-hosted recognition service and API | A stdlib gallery for compatible embeddings, presence logic, camera pinning and trip telemetry |
+
+Use a consistent embedding model across a gallery. Similar vector lengths alone do not imply compatible embeddings. A bridge may require a vendor account or cloud access. Direct local sources avoid that dependency.
+
+## Installation
+
+### Python and CLI
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install .
+local-identity-loop providers
+local-identity-loop gallery summary
+local-identity-loop enroll list
+local-identity-loop scorecard status
+```
+
+Windows users can activate with `.venv\Scripts\Activate.ps1`. JSON is built in. Install `'.[yaml]'` to read [the annotated YAML example](examples/config.example.yaml). Additional extras are `vision`, `cuda`, `homekit`, `mqtt`, `mdns` and `all` (CPU vision plus integrations). Optional packages may support fewer Python versions or architectures than the core.
+
+### Apple Silicon and Linux
+
+On macOS, run `./scripts/install_macos.sh` with a native arm64 Python. The script creates a personal virtual environment and prints the detected providers. Check for [CoreMLExecutionProvider](https://onnxruntime.ai/docs/execution-providers/CoreML-ExecutionProvider.html). CPU remains available if the installed runtime lacks CoreML.
+
+For Linux CPU vision, install `python -m pip install '.[vision]'`. For NVIDIA, use a fresh environment with `python -m pip install '.[cuda]'` and install [matching CUDA and cuDNN libraries](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html). Avoid installing both runtime wheels together. Check `local-identity-loop providers` before loading a model. A selected CPU fallback with an empty detected list means ONNX Runtime is absent.
+
+### Docker, Raspberry Pi and Home Assistant
+
+```sh
+docker compose --profile demo run --rm demo
+docker compose run --rm loop providers
+docker compose up -d loop
+docker compose exec loop enroll list
+docker build --build-arg BACKEND=cpu -t identity-vision .
+docker compose --profile cuda run --rm gpu
+```
+
+The image runs as UID 10001 with XDG storage under `/data`. The default `core` build includes YAML. Choose `cpu` for vision and MQTT, or `cuda` with compatible GPU libraries and container runtime support. On a Raspberry Pi, start with the core and offload inference if necessary. A container's neighbor table may cover only its virtual network. Run LAN sampling on the host or configure Home Assistant as the primary provider.
+
+1. Copy the YAML example outside the checkout. Set the Home Assistant base URL and map each `device_tracker.*` to the stable ID produced locally by `hmac_mac` with your installation key. Use verified HTTPS. Supply the bearer credential in `HA_TOKEN` through your service manager.
+2. Run `local-identity-loop --config /path/to/loop.yaml watch`. The primary provider should report explicit offline states. Missing observations never qualify as a confirmed absence.
+3. Optionally install [the automation package](examples/home_assistant_automation.yaml). Configure a private webhook ID, a mobile notification target, and `ENROLL_WEBHOOK_URL` in the worker environment. The example assumes the CLI is on the HA process PATH with access to the same data directory. For isolated HA installations, keep review in the CLI or provide a trusted local command bridge. Approve prompts for a display name and always assigns the friend role. Dismiss leaves the identity unlinked.
+4. For an optional camera stack, use [the Compose example](examples/docker-compose.wyze-frigate.yml). Set `LOOP_CONFIG` to your absolute YAML path, supply the bridge variables listed there, and set `STREAM_LOGIN` to the URL-encoded bridge username and password separated by a colon. Set `CAMERA_SLUG` to the bridge stream name. Run `docker compose -f examples/docker-compose.wyze-frigate.yml up --build`. The internal MQTT broker allows anonymous access only on its isolated Compose network. Do not expose its port. The worker subscribes to [Frigate person snapshots](https://docs.frigate.video/integrations/mqtt/), ignores retained images and records embeddings without auto-learning. The bridge leg uses plain RTSP inside the deployment. For authenticated camera transport use the pinned relay.
+
+### Data and review
+
+The directory lookup order is explicit override, `LOCAL_IDENTITY_DATA_DIR`, `$XDG_DATA_HOME/local-identity-loop`, then `~/.local/share/local-identity-loop`. Keep the directory private. POSIX files use owner-only permissions. On Windows configure equivalent ACLs. The key, device profiles, gallery, enrollment and scorecard databases belong together. Back them up securely. Losing the key breaks device continuity.
+
+```sh
+local-identity-loop gallery summary
+local-identity-loop gallery name Visitor-1 Sam --role friend
+local-identity-loop gallery relabel
+local-identity-loop enroll scan
+local-identity-loop enroll list
+local-identity-loop enroll approve 1 Sam --role friend
+local-identity-loop enroll graph
+local-identity-loop enroll dismiss 2
+local-identity-loop gallery delete Sam
+```
+
+These are independent examples. Choose either cluster naming or suggestion approval for a pending face. Gallery deletion removes that person's face records. Device links, visit history, reports and external images have separate lifecycles. Use only with informed consent. Set a retention policy for those stores and any backups. The gallery prunes sightings after 30 days on ingestion and removes unreferenced files only under its managed `crops/` directory.
+
+## Signal contracts
+
+- **Gallery.** Score each identity with 65% of its best cosine plus 35% of its top-three mean. Multi-person matches require 0.40 and a 0.10 margin. Single-person matches require 0.46. Learning is opt-in and needs score ≥ 0.48, margin ≥ 0.14, peak similarity below 0.82, detection ≥ 0.72, face width ≥ 52 pixels and sharpness ≥ 45. The 25-sample cap applies only to auto-learned rows. Enrolled and photo anchors survive.
+- **Presence.** History rows are `(epoch_seconds, {stable_id: {"state": "online", "label": "mobile"}})`. Require three explicit offline samples spanning 300 seconds with gaps ≤ 150 seconds. Samples expire at 45 seconds. A keyed LAN reply with `live=True`, online state and `t` no older than 15 seconds can promote confirmed away to arriving. A cache entry alone cannot. The return window is 180 seconds.
+- **Review.** Two samples debounce each Wi-Fi transition. Completed visits need 90 seconds, ongoing visits 120. The scanner looks for solo transitions and one unnamed cluster within the window. Optional BLE records contain `id` (keyed), `label` and `t`. Rules use `label`, local `start` and `end` in HH:MM and optional `weekdays` (Monday is 0). Rules provide hints only. Evidence reinforcement requires at least ten minutes between observations.
+- **Guard.** Feed `ArrivalGuard.evaluate` timestamps from a common clock. Poll at least once per minute. Pass an approach with `kind` and `t`, plus any `exit_at`. A fresh strict or short approach can survive a 15-second clip rotation. Walkway requires a recent live LAN return. Visual unlock requires explicit opt-in, an allowlisted resident, high confidence, at least two matching frames and confidence ≥ 0.46. Recognition is probabilistic and does not establish liveness.
+- **Actuators.** Call `guard.actuate(decision, actuator, revalidate_unlock)` or await `actuate_async` in a running event loop. Supply a callback that rereads live departure, authorization and sensor state and returns exactly `True` only while safe. A file mutex serializes the final check and write. The five-minute cooldown is reserved before sending, including uncertain results. HA verifies locked state by REST. Use MQTT only on a protected broker. HomeKit accepts a live aiohomekit pairing, the independently verified SHA-256 of the accessory's decoded long-term public key, and current/target characteristic tuples. Verify the intended accessory and characteristic IDs out of band. Test with dry-run first.
+- **Scorecard.** Pass timestamped per-signal dictionaries to `record_trip` as in the demo. Missing timestamps are misses. Within 90 seconds a physical result can upgrade a shadow trip. Trends compare the latest five trips with up to fifteen older trips, prioritizing hit rate and then latency. A latency change under half a second at equal hit rate is steady.
+
+## Standalone pinned camera transport
+
+Set `CAMERA_URL` through a private environment source. Run `local-identity-loop rtsp pin` only on a trusted network and verify the printed SHA-256 independently. Trust on first use cannot detect an attacker already present. Use `--replace` only after verifying a rotation. `local-identity-loop rtsp resolve` stores a keyed neighbor binding for one configured IPv4 camera. Use it only on an authorized on-link network. Rediscovery is bounded to its /24 and at most one sweep every five minutes per resolver. Duplicate claims fail closed. ARP is a routing hint, never a substitute for the certificate.
+
+```python
+import os
+from local_identity_loop.config import get_data_dir
+from local_identity_loop.secure_rtsp import pinned_media_source
+
+def read_camera(open_stream):
+    with pinned_media_source(os.environ["CAMERA_URL"], get_data_dir() / "camera.pin") as local_url:
+        return open_stream(local_url, transport="tcp")
+```
+
+Consume the stream inside the context. Use interleaved TCP media. The ephemeral loopback URL retains credentials for the decoder, so keep it out of logs and process arguments. The relay compares the certificate on each connection before forwarding any client data. A local process with access to the same host remains part of the trust boundary.
+
+## Development
+
+```sh
+PYTHONPATH=src python3 -m unittest discover -s tests -v
+PYTHONPATH=src python3 examples/demo_synthetic.py
+python3 -m pytest
+```
+
+The tests use temporary storage, generated identifiers and synthetic vectors. The image test skips when OpenCV or NumPy is unavailable. No physical devices or credentials are required.
+
+## Model Weight Licensing Notice
+
+The [Apache License 2.0](LICENSE) covers all code in this repository. No models are bundled. When the user first initializes vision inference, InsightFace downloads the `buffalo_l` weights locally if absent. The [InsightFace model license](https://github.com/deepinsight/insightface/blob/master/model_zoo/README.md) limits those weights to **non-commercial research**. Obtain separate authorization or supply appropriately licensed weights for other uses. Review third-party software and service terms independently.

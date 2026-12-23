@@ -1,0 +1,27 @@
+# Omit data_dir to honor LOCAL_IDENTITY_DATA_DIR, then XDG_DATA_HOME.
+presence:
+  provider: home_assistant  # Or lan on the same broadcast domain
+  base_url: https://192.0.2.10:8123
+  bearer_env: HA_TOKEN  # Supply YOUR_HA_LONG_LIVED_TOKEN outside this file.
+  entities: {}  # Map device_tracker.<entity> to a local 32-character keyed ID.
+gallery:
+  preferred: []  # Auto-select CUDA, CoreML, then CPU.
+  allow_auto_learn: false  # Pass explicitly to record_sighting with quality measurements.
+auto_enroll:
+  stationary_prefixes: []
+  schedules: []
+  window: 180
+guard:
+  allowlist: []  # Independent of face roles and approvals.
+  visual_unlock: false
+lock:
+  actuator: dry_run
+  confirm: true
+scorecard:
+  enabled: true
+  dedup_seconds: 90
+rtsp:
+  url_env: CAMERA_URL  # Supply an RTSPS URL through the environment.
+  pin_file: camera.pin
+webhook:
+  url_env: ENROLL_WEBHOOK_URL

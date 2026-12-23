@@ -1,0 +1,11 @@
+*
+!src/
+!src/local_identity_loop/
+!src/local_identity_loop/*.py
+!examples/
+!examples/demo_synthetic.py
+!LICENSE
+!pyproject.toml
+!README.md
+**/__pycache__/
+**/*.pyc

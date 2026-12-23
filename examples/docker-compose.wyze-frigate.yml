@@ -1,0 +1,88 @@
+# Run from the repository root with docker compose -f examples/docker-compose.wyze-frigate.yml up --build
+# Supply bridge credentials, a URL-encoded stream login, and a camera slug externally.
+services:
+  bridge:
+    image: mrlt8/wyze-bridge:latest
+    restart: unless-stopped
+    environment:
+      WYZE_EMAIL: ${WYZE_EMAIL:?required}
+      WYZE_PASSWORD: ${WYZE_PASSWORD:?required}
+      API_ID: ${API_ID:?required}
+      API_KEY: ${API_KEY:?required}
+      WB_AUTH: "true"
+      WB_USERNAME: ${WB_USERNAME:?required}
+      WB_PASSWORD: ${WB_PASSWORD:?required}
+    volumes:
+      - bridge-state:/tokens
+  mqtt:
+    image: eclipse-mosquitto:2
+    networks: [events]
+    configs:
+      - source: broker
+        target: /mosquitto/config/mosquitto.conf
+    restart: unless-stopped
+  frigate:
+    image: ghcr.io/blakeblackshear/frigate:stable
+    restart: unless-stopped
+    shm_size: "256mb"
+    depends_on: [bridge, mqtt]
+    networks: [default, events]
+    environment:
+      FRIGATE_STREAM_URL: rtsp://${STREAM_LOGIN:?required}@bridge:8554/${CAMERA_SLUG:?required}
+    configs:
+      - source: nvr
+        target: /config/config.yml
+    volumes:
+      - nvr-state:/config
+      - media:/media/frigate
+  loop:
+    build:
+      context: ..
+      args:
+        BACKEND: cpu
+    restart: unless-stopped
+    depends_on: [mqtt]
+    networks: [default, events]
+    command: ["--config", "/app/loop.yaml", "watch", "--mqtt-host", "mqtt"]
+    configs:
+      - source: loop-config
+        target: /app/loop.yaml
+    environment:
+      - HA_TOKEN
+      - ENROLL_WEBHOOK_URL
+    volumes:
+      - identity:/data
+configs:
+  loop-config:
+    file: ${LOOP_CONFIG:-./config.example.yaml}
+  broker:
+    content: |
+      listener 1883
+      allow_anonymous true
+  nvr:
+    content: |
+      mqtt:
+        enabled: true
+        host: mqtt
+      cameras:
+        entry:
+          ffmpeg:
+            inputs:
+              - path: "{FRIGATE_STREAM_URL}"
+                roles: [detect]
+          detect:
+            enabled: true
+          objects:
+            track: [person]
+          mqtt:
+            enabled: true
+            crop: true
+            height: 720
+networks:
+  events:
+    internal: true
+volumes:
+  bridge-state:
+  nvr-state:
+  media:
+  identity:

@@ -1,0 +1,25 @@
+services:
+  loop:
+    build:
+      context: .
+      args:
+        BACKEND: ${BACKEND:-core}
+    command: ["watch"]
+    volumes:
+      - identity:/data
+    restart: unless-stopped
+  demo:
+    profiles: ["demo"]
+    build: .
+    entrypoint: ["python", "examples/demo_synthetic.py"]
+    network_mode: none
+  gpu:
+    profiles: ["cuda"]
+    build:
+      context: .
+      args:
+        BACKEND: cuda
+    gpus: all
+    command: ["providers"]
+volumes:
+  identity:

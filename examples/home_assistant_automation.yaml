@@ -1,0 +1,75 @@
+# HA package for a local installation with the CLI on PATH and shared data.
+# Set identity_review_webhook in HA's private secrets file. Replace the notify target.
+shell_command:
+  identity_approve: >-
+    local-identity-loop enroll approve {{ suggestion | int }} "{{ chosen_name | regex_replace('[^a-zA-Z0-9 -]', '') }}" --role friend
+  identity_dismiss: >-
+    local-identity-loop enroll dismiss {{ suggestion | int }}
+
+automation:
+  - alias: Review local identity suggestion
+    mode: parallel
+    triggers:
+      - trigger: webhook
+        webhook_id: !secret identity_review_webhook
+        allowed_methods: [POST]
+        local_only: true
+    variables:
+      sid: "{{ trigger.json.id | int(0) }}"
+      accept: "{{ 'IDENTITY_APPROVE_' ~ context.id }}"
+      reject: "{{ 'IDENTITY_DISMISS_' ~ context.id }}"
+    conditions:
+      - condition: template
+        value_template: "{{ sid > 0 }}"
+    actions:
+      - action: persistent_notification.create
+        data:
+          notification_id: "identity_{{ sid }}"
+          title: Identity review
+          message: "Review suggestion {{ sid }} in the mobile app or local CLI. No lock access will change."
+      - action: notify.mobile_app_review_device
+        data:
+          message: "Link {{ trigger.json.person }} to {{ trigger.json.cluster }} as a friend?"
+          data:
+            actions:
+              - action: "{{ accept }}"
+                title: Approve
+                behavior: textInput
+                textInputPlaceholder: Display name
+                authenticationRequired: true
+              - action: "{{ reject }}"
+                title: Dismiss
+                authenticationRequired: true
+      - wait_for_trigger:
+          - trigger: event
+            event_type: mobile_app_notification_action
+            event_data:
+              action: "{{ accept }}"
+          - trigger: event
+            event_type: mobile_app_notification_action
+            event_data:
+              action: "{{ reject }}"
+        timeout: "01:00:00"
+        continue_on_timeout: false
+      - choose:
+          - conditions: "{{ wait.trigger.event.data.action == accept }}"
+            sequence:
+              - variables:
+                  chosen: "{{ wait.trigger.event.data.reply_text | default('') | trim }}"
+              - condition: template
+                value_template: "{{ chosen is match('^[a-zA-Z][a-zA-Z0-9 -]{0,47}$') }}"
+              - action: shell_command.identity_approve
+                data:
+                  suggestion: "{{ sid }}"
+                  chosen_name: "{{ chosen }}"
+                response_variable: outcome
+        default:
+          - action: shell_command.identity_dismiss
+            data:
+              suggestion: "{{ sid }}"
+            response_variable: outcome
+      - condition: template
+        value_template: "{{ outcome.returncode == 0 }}"
+      - action: persistent_notification.dismiss
+        data:
+          notification_id: "identity_{{ sid }}"
