@@ -267,7 +267,11 @@ class IngressTests(unittest.TestCase):
                 body = urlencode(data).encode()
                 conn.putheader("Content-Type", "application/x-www-form-urlencoded")
                 conn.putheader("Content-Length", str(len(body) if declared_size is None else declared_size))
-            conn.endheaders(body)
+            try:
+                conn.endheaders(body)
+            except (BrokenPipeError, ConnectionResetError):
+                if body is None or expected < 400:
+                    raise
             response = conn.getresponse()
             content = response.read().decode()
             self.assertEqual(response.status, expected, content[:200])
