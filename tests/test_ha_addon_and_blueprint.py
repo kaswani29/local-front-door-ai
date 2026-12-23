@@ -219,6 +219,7 @@ class BlueprintTests(unittest.TestCase):
             "sub_label | length == 2", "states(allowlist_helper) | trim",
             "raw | lower not in ['', 'unavailable', 'unknown']",
             "raw.split(',') | map('trim') | reject('equalto', '') | list",
+            "allowed | length == 1",
             "sub_label[0] in allowed", "sub_label[1] is not boolean",
             "threshold = confidence_threshold | float(2)",
             "[0.85, threshold] | max <= (sub_label[1] | float(0)) <= 1.0",
@@ -229,10 +230,20 @@ class BlueprintTests(unittest.TestCase):
         self.assertIn("this.attributes.last_triggered is none or as_timestamp(now()) - "
                       "as_timestamp(this.attributes.last_triggered) >= 300", cooldown)
         self.assertEqual(lock, 'state entity_id: !input smart_lock state: "locked"')
-        self.assertEqual(" ".join(block(self.text, "actions").split()),
-                         "- action: lock.unlock target: entity_id: !input smart_lock continue_on_error: true "
-                         "- delay: seconds: !input auto_relock_delay "
-                         "- action: lock.lock target: entity_id: !input smart_lock")
+        actions_text = " ".join(
+            line for line in block(self.text, "actions").splitlines()
+            if not line.lstrip().startswith("#")
+        )
+        actions_text = " ".join(actions_text.split())
+        self.assertEqual(
+            actions_text,
+            '- condition: template value_template: "{{ trigger is defined and trigger.payload_json is mapping }}" '
+            '- condition: state entity_id: !input kill_switch state: "on" '
+            '- condition: state entity_id: !input smart_lock state: "locked" '
+            "- action: lock.unlock target: entity_id: !input smart_lock continue_on_error: true "
+            "- delay: seconds: !input auto_relock_delay "
+            "- action: lock.lock target: entity_id: !input smart_lock",
+        )
 
 
 class IngressTests(unittest.TestCase):

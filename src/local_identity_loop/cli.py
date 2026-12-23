@@ -22,8 +22,8 @@ MAX_SNAPSHOT_BYTES = 10 * 1024 * 1024
 
 def _confined_pin_path(directory: Path, filename: str) -> Path:
     if (not isinstance(filename, str) or not filename or "/" in filename or "\\" in filename
-            or filename in (".", "..") or not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", filename)):
-        raise ValueError("pin_file must be a simple filename inside data_dir")
+            or filename in (".", "..") or not re.fullmatch(r"[A-Za-z0-9._-]{1,124}\.pin", filename)):
+        raise ValueError("pin_file must be a simple .pin filename inside data_dir")
     resolved_root = directory.resolve()
     candidate = (directory / filename)
     if candidate.is_symlink() or not candidate.resolve().is_relative_to(resolved_root):
@@ -185,7 +185,8 @@ def run(args):
         return gallery.summary()
     url = os.getenv(cfg.webhook.url_env)
     engine = AutoEnrollEngine(directory / "enrollment.sqlite", gallery, ProfileStore(directory),
-        **vars(cfg.auto_enroll), notifier=WebhookNotifier(url) if url else None)
+        **vars(cfg.auto_enroll), notifier=WebhookNotifier(url) if url else None,
+        reserved_names=cfg.guard.allowlist)
     if args.group == "watch" or args.action == "scan":
         history = PresenceHistoryStore(directory / "presence.sqlite")
         if args.group == "watch":

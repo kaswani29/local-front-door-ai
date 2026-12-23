@@ -93,11 +93,12 @@ class AutoEnrollEngine(Database):
     """
 
     def __init__(self, db_path, gallery, profiles, *, stationary_prefixes=(), schedules=(),
-                 window=180, notifier=None):
+                 window=180, notifier=None, reserved_names=()):
         super().__init__(db_path)
         self.gallery, self.profiles = gallery, profiles
         self.stationary_prefixes, self.schedules = tuple(stationary_prefixes), schedules
         self.window, self.notifier = window, notifier
+        self.reserved_names = frozenset(reserved_names)
 
     @staticmethod
     def _link(db, person, kind, value, t):
@@ -179,6 +180,8 @@ class AutoEnrollEngine(Database):
     def approve_suggestion(self, suggestion_id, name, role="friend", *, allow_existing=False):
         if role not in VALID_ROLES or not safe_label(name).strip() or name.startswith("Person #"):
             raise ValueError("Provide a name and a valid role")
+        if name in self.reserved_names and not allow_existing:
+            raise ValueError("Identity name is reserved in guard allowlist")
         with mutex(self.db_path.with_suffix(".lock")), self.connect(True) as db:
             row = db.execute("SELECT * FROM suggestions WHERE id=? AND status='pending'",
                              (suggestion_id,)).fetchone()
@@ -206,13 +209,24 @@ class AutoEnrollEngine(Database):
                 self.gallery.name_cluster(cluster, name, role)
             self.profiles.link(device, name, row["label"])
             if source != name:
-                db.execute("""INSERT INTO identity_links SELECT ?,kind,value,evidence,last_seen
-                    FROM identity_links WHERE person=? ON CONFLICT(person,kind,value)
-                    DO UPDATE SET evidence=evidence+excluded.evidence,
-                    last_seen=max(last_seen,excluded.last_seen)""", (name, source))
+                dismissed_clusters = {
+                    r[0] for r in db.execute(
+                        "SELECT cluster FROM suggestions WHERE person=? AND status='dismissed' AND cluster!=?",
+                        (source, cluster),
+                    )
+                }
+                for kind_val, val, ev, seen in db.execute(
+                    "SELECT kind,value,evidence,last_seen FROM identity_links WHERE person=?", (source,)
+                ):
+                    if kind_val == "face" and val in dismissed_clusters:
+                        continue
+                    db.execute("""INSERT INTO identity_links VALUES(?,?,?,?,?)
+                        ON CONFLICT(person,kind,value) DO UPDATE SET
+                        evidence=evidence+excluded.evidence,
+                        last_seen=max(last_seen,excluded.last_seen)""", (name, kind_val, val, ev, seen))
                 db.execute("DELETE FROM identity_links WHERE person=?", (source,))
                 db.execute("UPDATE visits SET person=? WHERE person=?", (name, source))
-                db.execute("UPDATE suggestions SET person=? WHERE person=?", (name, source))
+                db.execute("UPDATE suggestions SET person=? WHERE person=? AND status!='dismissed'", (name, source))
                 db.execute("UPDATE OR IGNORE profiles SET name=? WHERE name=?", (name, source))
                 db.execute("DELETE FROM profiles WHERE name=?", (source,))
             db.execute("UPDATE suggestions SET status='approved' WHERE id=?", (suggestion_id,))

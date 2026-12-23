@@ -81,7 +81,7 @@ def _person(person):
     return f"""<div class="person">
         <b>{escape(person["name"])}</b><span class="pill blue">{escape(person["role"])}</span>
         <div class="slots"><div class="anchors">{slots}</div><code>{anchors}</code></div>
-        <div class="slots"><div class="meter"><div style="width:{100*learned/AUTO_LEARN_CAP:.1f}%"></div></div>
+        <div class="slots"><div class="meter"><div style="width:{min(100.0, 100*learned/AUTO_LEARN_CAP):.1f}%"></div></div>
           <code>{learned}<em> / {AUTO_LEARN_CAP}</em></code></div>
       </div>"""
 
@@ -124,7 +124,7 @@ def _scorecard(state):
     first = min(stamps, default=0)
     span = max(max(stamps, default=0)-first, 1)
     rows = []
-    for name in sorted(FIELDS, key=lambda k: (signals[k]["t"] is None, signals[k]["t"])):
+    for name in sorted(FIELDS, key=lambda k: (signals[k]["t"] is None, signals[k]["t"] if signals[k]["t"] is not None else 0.0)):
         signal = signals[name]
         stamp = signal["t"]
         delay, bar = "miss", ""

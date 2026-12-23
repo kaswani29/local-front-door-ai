@@ -89,6 +89,7 @@ class ArrivalGuard:
                         and state.get("offline_seconds", 0) >= AWAY_MIN_SECONDS
                         and state.get("away_since") is not None
                         and self.reset_at < t <= now and now-t <= PHONE_ARM_WINDOW
+                        and (state.get("source") != "lan" or now-t <= 15)
                         and (kind != "walkway" or (state.get("source") == "lan" and now-t <= 15))):
                     arrivals.append((person, t))
         face = visual or {}
@@ -106,7 +107,7 @@ class ArrivalGuard:
             person, returned = arrivals[0]
             episode = people[person]["away_since"]
             expires = min(expires, presence["last_sample"] + FRESH_SAMPLE_AGE,
-                          returned + (15 if kind == "walkway" else PHONE_ARM_WINDOW))
+                          returned + (15 if people[person].get("source") == "lan" or kind == "walkway" else PHONE_ARM_WINDOW))
         elif (fresh and self.visual_unlock and kind != "walkway" and face.get("role") == "resident"
               and face.get("high_confidence") is True and face.get("frames_matched", 0) >= 2
               and 0.46 <= face.get("confidence", 0) <= 1):

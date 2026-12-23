@@ -40,7 +40,7 @@ def is_stable_id(key) -> bool:
 
 def safe_label(label):
     if not isinstance(label, str) or re.search(
-        r"(?i)(?:[0-9a-f]{1,2}[:\-_]){5}[0-9a-f]{1,2}|(?:[0-9a-f]{4}\.){2}[0-9a-f]{4}|\b[0-9a-f]{12}\b", label
+        r"(?i)(?:[0-9a-f]{1,2}[:\-_]){5}[0-9a-f]{1,2}|(?:[0-9a-f]{4}\.){2}[0-9a-f]{4}|(?<![0-9a-f])[0-9a-f]{12}(?![0-9a-f])", label
     ):
         raise ValueError("Use a descriptive label without a hardware address")
     return label

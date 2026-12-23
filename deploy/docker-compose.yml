@@ -50,9 +50,6 @@ services:
     networks: [review]
     ports:
       - "127.0.0.1:8765:8765"
-    environment:
-      HA_TOKEN: ${HA_TOKEN:-}
-      ENROLL_WEBHOOK_URL: ${ENROLL_WEBHOOK_URL:-}
     volumes:
       - ./data:/data
     # Review only. To collect separately, share ./data with a worker built

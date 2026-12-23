@@ -58,6 +58,18 @@ conditions:
     state: locked
 
 actions:
+  # Defense in depth: manual "Run Actions" skips top-level conditions.
+  - condition: template
+    value_template: "{{ trigger is defined and trigger.payload_json is mapping }}"
+  - condition: state
+    entity_id: input_boolean.front_door_auto_unlock_enabled
+    state: "on"
+  - condition: state
+    entity_id: alarm_control_panel.home
+    state: disarmed
+  - condition: state
+    entity_id: lock.front_door
+    state: locked
   - action: lock.unlock
     target:
       entity_id: lock.front_door

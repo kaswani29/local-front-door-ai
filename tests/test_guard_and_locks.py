@@ -34,7 +34,9 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(self.guard.actuate(decision, dry, lambda: True), "dry_run_would_unlock")
         self.assertEqual(self.guard.actuate(decision, dry, lambda: True), "denied")
         self.assertEqual(self.guard.evaluate(315, arrival())["action"], "consumed")
-        self.assertEqual(self.guard.evaluate(316, arrival(), approach=dict(t=316, kind="short"))["action"], "consumed")
+        same_episode = arrival()
+        same_episode["people"]["A"]["return_at"] = 316
+        self.assertEqual(self.guard.evaluate(316, same_episode, approach=dict(t=316, kind="short"))["action"], "consumed")
         self.assertEqual(self.guard.evaluate(317, arrival(317), approach=dict(t=317, kind="short"))["action"], "cooldown")
 
     def test_grace_and_clock_recovery(self):

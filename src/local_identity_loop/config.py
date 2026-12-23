@@ -88,13 +88,26 @@ def load_config(path=None) -> LoopConfig:
             import yaml
         except ImportError:
             raise ImportError("Install local-identity-loop[yaml] or use JSON") from None
-        data = yaml.safe_load(content)
+        try:
+            data = yaml.safe_load(content)
+        except Exception as exc:
+            raise ValueError("Invalid YAML configuration") from exc
     else:
-        data = json.loads(content)
+        try:
+            data = json.loads(content)
+        except ValueError as exc:
+            raise ValueError("Invalid JSON configuration") from exc
+    if data is not None and not isinstance(data, dict):
+        raise ValueError("Configuration root must be a mapping")
     sections = dict(data or {})
     config = LoopConfig(get_data_dir(sections.pop("data_dir", None)))
     for key, values in sections.items():
         if key not in LoopConfig.__dataclass_fields__:
             raise ValueError(f"Unknown section {key}")
-        setattr(config, key, type(getattr(config, key))(**values))
+        if not isinstance(values, dict):
+            raise ValueError(f"Section {key} must be a mapping")
+        try:
+            setattr(config, key, type(getattr(config, key))(**values))
+        except TypeError as exc:
+            raise ValueError(f"Invalid settings in section {key}") from exc
     return config

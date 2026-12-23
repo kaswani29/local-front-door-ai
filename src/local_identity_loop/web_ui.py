@@ -363,7 +363,10 @@ def create_server(data_dir, cfg, *, host="127.0.0.1", port=8765, allow_lan=False
         server.cfg = cfg
         server.csrf = secrets.token_hex(32)
         gallery = FaceGallery(directory / "gallery.sqlite")
-        server.engine = AutoEnrollEngine(directory / "enrollment.sqlite", gallery, ProfileStore(directory))
+        server.engine = AutoEnrollEngine(
+            directory / "enrollment.sqlite", gallery, ProfileStore(directory),
+            reserved_names=cfg.guard.allowlist,
+        )
         server.card = SignalScorecard(directory / "scorecard.sqlite", cfg.scorecard.dedup_seconds)
         return server
     except BaseException:
