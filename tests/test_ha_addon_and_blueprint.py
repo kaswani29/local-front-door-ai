@@ -364,7 +364,7 @@ class IngressTests(unittest.TestCase):
         self.start(ingress=True)
         for data in ({"id": 1}, {"id": 1, "csrf_token": "wrong"}):
             self.request(DISMISS, data=data, prefixes=(PREFIX,), expected=403)
-        self.request(DISMISS, data={}, headers=[("X-CSRF-Token", self.server.csrf)] * 2, expected=403)
+        self.request(DISMISS, data={"id": 1}, headers=[("X-CSRF-Token", self.server.csrf)] * 2, expected=403)
         self.request(DISMISS, data={}, declared_size=65537, expected=400)
         for path in ("/api/lock", "/api/unlock", "/api/lock/unlock", "/unlock", "/api/actuate"):
             self.request(path, prefixes=(PREFIX,), expected=404)
