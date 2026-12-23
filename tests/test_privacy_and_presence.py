@@ -130,11 +130,13 @@ class PrivacyPresenceTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         paths = [root / name for name in (
             "README.md", "LICENSE", "Dockerfile", "docker-compose.yml", ".gitignore",
-            ".dockerignore", "pyproject.toml",
+            ".dockerignore", ".gitattributes", "pyproject.toml", "repository.yaml",
         )]
-        for folder in ("src/local_identity_loop", "tests", "examples", "deploy", "scripts", ".github/workflows"):
+        for folder in ("src/local_identity_loop", "tests", "examples", "deploy", "scripts",
+                       ".github/workflows", "addon", "blueprints"):
             paths.extend(p for p in (root / folder).rglob("*")
-                         if p.is_file() and p.suffix in (".py", ".sh", ".yaml", ".yml"))
+                         if p.is_file() and (p.name == "Dockerfile" or
+                                             p.suffix in (".py", ".sh", ".yaml", ".yml", ".sha256")))
         for path in paths:
             with self.subTest(file=path.name):
                 data = path.read_text(encoding="utf-8")

@@ -1,5 +1,6 @@
 """Local administration and observation only. No unlock command."""
 import argparse
+import ipaddress
 import json
 import os
 import re
@@ -30,18 +31,29 @@ def _confined_pin_path(directory: Path, filename: str) -> Path:
     return candidate
 
 
+class _Parser(argparse.ArgumentParser):
+    def parse_args(self, *args, **kwargs):
+        args = super().parse_args(*args, **kwargs)
+        if args.group == "ui" and args.host is None:
+            args.host = str(ipaddress.IPv4Address(0)) if args.ha_ingress else "127.0.0.1"
+        return args
+
+
 def parser():
-    root = argparse.ArgumentParser(prog="local-identity-loop")
+    root = _Parser(prog="local-identity-loop")
     root.add_argument("--config")
     root.add_argument("--data-dir")
     groups = root.add_subparsers(dest="group", required=True)
     groups.add_parser("providers")
     ui = groups.add_parser("ui", help="Serve the local identity review dashboard")
-    ui.add_argument("--host", default="127.0.0.1", help="Bind address (default: 127.0.0.1)")
+    ui.add_argument("--host", help="Bind address (default: 127.0.0.1, all IPv4 interfaces in Ingress mode)")
     ui.add_argument("--port", type=int, default=8765, help="HTTP port (default: 8765)")
     ui.add_argument("--demo", action="store_true", help="Use disposable synthetic data")
-    ui.add_argument("--i-understand-lan-exposure", action="store_true",
-                    help="Allow non-loopback HTTP without authentication or encryption")
+    exposure = ui.add_mutually_exclusive_group()
+    exposure.add_argument("--ha-ingress", action="store_true",
+                          help="Home Assistant Supervisor Ingress proxy mode (gateway and loopback only)")
+    exposure.add_argument("--i-understand-lan-exposure", action="store_true",
+                          help="Allow non-loopback HTTP without authentication or encryption")
     watch = groups.add_parser("watch", help="Collect presence and scan for suggestions")
     watch.add_argument("--mqtt-host", help="Also ingest Frigate person snapshots")
     for group, commands in {
@@ -114,7 +126,7 @@ def run(args):
     if args.group == "ui":
         from .web_ui import create_server
         with create_server(directory, cfg, host=args.host, port=args.port, demo=args.demo,
-                           allow_lan=args.i_understand_lan_exposure) as server:
+                           allow_lan=args.i_understand_lan_exposure, ingress=args.ha_ingress) as server:
             host = f"[{server.server_name}]" if ":" in server.server_name else server.server_name
             mode = "DEMO · temporary synthetic data" if args.demo else "Local data"
             print(f"Local Front Door AI · {mode} · http://{host}:{server.server_port}\n"

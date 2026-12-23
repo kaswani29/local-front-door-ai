@@ -28,6 +28,16 @@ REVIEW_ROLES = tuple(role for role in ("friend", "visitor", "helper", "relative"
 CSP = ("default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
        "img-src 'self' data:; connect-src 'self'; form-action 'self'; "
        "frame-ancestors 'none'; base-uri 'none'")
+INGRESS_CSP = CSP.replace("frame-ancestors 'none'", "frame-ancestors 'self'")
+INGRESS_GATEWAY = ipaddress.IPv4Address(bytes([172, 30, 32, 2]))
+INGRESS_PATH = re.compile(r"/api/hassio_ingress/[A-Za-z0-9_-]{1,128}")
+
+
+def _peer_address(value):
+    address = ipaddress.ip_address(value)
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
+        return address.ipv4_mapped
+    return address
 
 
 def validate_host(host, allow_lan=False):
@@ -200,14 +210,38 @@ class ReviewHandler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass  # Keep request paths and identity details out of logs.
 
+    def _trusted_peer(self):
+        # The socket peer is authoritative even if forwarding headers are present.
+        try:
+            peer = _peer_address(self.client_address[0])
+        except ValueError:
+            return False
+        return peer.is_loopback or peer in self.server.ingress_peers
+
+    def parse_request(self):
+        if not super().parse_request():
+            return False
+        self.ingress_path = ""
+        if self.server.ingress:
+            paths = self.headers.get_all("X-Ingress-Path", [])
+            if (not self._trusted_peer() or not self._trusted_host()
+                    or len(paths) > 1 or (paths and not INGRESS_PATH.fullmatch(paths[0]))):
+                self._send(403, {"error": "Invalid Ingress request"})
+                return False
+            if paths:
+                self.ingress_path = paths[0]
+        return True
+
     def send_error(self, code, message=None, explain=None):
         if code == 501:  # Unknown HTTP methods expose no additional routes.
             return self._send(404, {"error": "Not found"})
         super().send_error(code, message, explain)
 
     def end_headers(self):
-        for name, value in (("Content-Security-Policy", CSP), ("X-Content-Type-Options", "nosniff"),
-                            ("X-Frame-Options", "DENY"), ("Referrer-Policy", "no-referrer"),
+        policy = INGRESS_CSP if self.server.ingress else CSP
+        framing = "SAMEORIGIN" if self.server.ingress else "DENY"
+        for name, value in (("Content-Security-Policy", policy), ("X-Content-Type-Options", "nosniff"),
+                            ("X-Frame-Options", framing), ("Referrer-Policy", "no-referrer"),
                             ("Cache-Control", "no-store")):
             self.send_header(name, value)
         super().end_headers()
@@ -232,8 +266,12 @@ class ReviewHandler(BaseHTTPRequestHandler):
         host = self.headers.get("Host", "")
         bound = self.server.server_name
         allowed = {bound, "localhost", "127.0.0.1", "::1"}
-        if ipaddress.ip_address(bound).is_unspecified:
-            allowed.add(self.connection.getsockname()[0])
+        if self.server.ingress:
+            allowed.add(socket.gethostname())
+        if self.server.ingress or ipaddress.ip_address(bound).is_unspecified:
+            local = self.connection.getsockname()
+            if isinstance(local, tuple):
+                allowed.add(local[0])
         if len(self.headers.get_all("Host", [])) != 1:
             return False
         for address in allowed:
@@ -248,7 +286,7 @@ class ReviewHandler(BaseHTTPRequestHandler):
             return self._send(204)
         if path not in ("/", "/api/state"):
             return self._send(404, {"error": "Not found"})
-        if not self._trusted_host():
+        if not self.server.ingress and not self._trusted_host():
             return self._send(403, {"error": "Invalid host"})
         try:
             state = self.server.state()
@@ -282,7 +320,7 @@ class ReviewHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path not in ("/api/enroll/approve", "/api/enroll/dismiss"):
             return self._send(404, {"error": "Not found"})
-        if not self._trusted_host():
+        if not self.server.ingress and not self._trusted_host():
             return self._send(403, {"error": "Invalid host"})
         try:
             data = self._body()
@@ -299,16 +337,22 @@ class ReviewHandler(BaseHTTPRequestHandler):
         except (OSError, sqlite3.Error):
             return self._send(500, {"error": "Cannot update local state"})
         if "text/html" in self.headers.get("Accept", ""):
-            return self._send(303, location="/?" + result["status"])
+            return self._send(303, location=self.ingress_path + "/?" + result["status"])
         self._send(200, result)
 
 
-def create_server(data_dir, cfg, *, host="127.0.0.1", port=8765, allow_lan=False, demo=False):
-    address = validate_host(host, allow_lan)
+def create_server(data_dir, cfg, *, host="127.0.0.1", port=8765, allow_lan=False, demo=False,
+                  ingress=False, ingress_peers=None):
+    wildcard = ingress and host == str(ipaddress.IPv4Address(0))
+    address = validate_host(host, allow_lan or wildcard)
     if not 0 <= port <= 65535:
         raise ValueError("Invalid port")
     server = ReviewServer((address, port))
     try:
+        server.ingress = ingress
+        server.ingress_peers = {INGRESS_GATEWAY}
+        if ingress and ingress_peers is not None:
+            server.ingress_peers.update(_peer_address(ip) for ip in ingress_peers)
         if demo:
             server.temporary = tempfile.TemporaryDirectory()
             data_dir = Path(server.temporary.name)

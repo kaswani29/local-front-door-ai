@@ -38,3 +38,4 @@ config.json
 *.local.json
 .DS_Store
 /deploy/config/
+!/addon/local-front-door-ai/config.yaml

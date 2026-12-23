@@ -32,6 +32,17 @@ Open **http://127.0.0.1:8765** to review two fictional Wi-Fi + face matches, ins
 
 <img src="assets/web_ui_preview.png" alt="Local review dashboard with two pending identities, protected face anchors and six arrival signal timings" width="100%">
 
+## Home Assistant Add-on & Blueprint (1-Click Setup)
+
+[![Add repository to Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fkaswani29%2Flocal-front-door-ai)
+[![Import Blueprint into Home Assistant](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fkaswani29%2Flocal-front-door-ai%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Flocal_front_door_unlock.yaml)
+
+1. **Add the repository** on a Supervisor installation (amd64 or aarch64). To add it manually, open the add-on store, choose **⋮ → Repositories** and enter `https://github.com/kaswani29/local-front-door-ai`. Install **Local Front Door AI**, start it and select **Open Web UI**. Set `demo_mode` to `true` and restart for disposable sample data.
+2. **Review through Ingress.** The add-on has zero lock endpoints. It reads and updates review data in `/data/local-identity-loop` as UID 10001. A fresh store is empty. The UI runs no collection worker and makes no MQTT connection, even when MQTT options are set.
+3. **Optional physical unlock.** Import the [automation Blueprint](blueprints/automation/local_front_door_unlock.yaml) separately. Keep the kill switch off during setup. Use protected Frigate MQTT events, a comma-separated allowlist in an `input_text` helper and a presence entity for the same resident. Only enable it after checking the camera, porch zone and lock.
+
+The Blueprint requires an enabled switch, a locked door, a matching person frame at most 15 seconds old, confidence ≥ 0.85 (default 0.88) and a return within 180 seconds. It waits five minutes between attempts and requests auto-relock after 30 seconds by default. Enable hardware auto-relock too, since a Home Assistant restart can interrupt the delay. Dashboard approvals never change the allowlist.
+
 ## Try it in under a minute
 
 From the repository root with Python 3.10 or later, run
@@ -208,7 +219,8 @@ Consume the stream inside the context. Use interleaved TCP media. The ephemeral 
 
 ## Security & Privacy Design
 
-- **Local review.** The UI defaults to loopback. It escapes stored text, loads no external assets, disables caching and framing, and checks a per-server CSRF token on both POST actions (64 KiB limit). Approval creates a new non-resident identity only. There are no lock endpoints. `--i-understand-lan-exposure` permits other bind addresses. HTTP has no login or encryption, so anyone who can reach the dashboard can review and change suggestions.
+- **Local review.** The standalone UI defaults to loopback and blocks framing. It escapes stored text, loads no external assets, disables caching and checks a per-server CSRF token on both POST actions (64 KiB limit). Approval creates a new non-resident identity only. There are no lock endpoints. `--i-understand-lan-exposure` permits other bind addresses. HTTP has no login or encryption, so anyone who can reach the dashboard can review and change suggestions.
+- **Supervisor Ingress.** Use `--ha-ingress` only inside the add-on. It defaults to all IPv4 interfaces, accepts only loopback and the Supervisor gateway, validates Host and the optional Ingress prefix, and permits same-origin framing. Keep the container port private.
 - **Privilege Separation (`auto_enroll.py` ↔ `guard.py`):** Approving a pending identity suggestion never modifies `ArrivalGuard.allowlist` and refuses to attach new devices or face embeddings to an already-enrolled identity or resident unless a caller explicitly opts in with `allow_existing=True`.
 - **Authoritative Presence Contract (`presence.py`):** Missing samples never establish absence. Use an authoritative primary provider (Home Assistant or router association callback) to confirm `away` before enabling physical lock actuation; keep `LanArpPresenceProvider` for fast-return acceleration (`merge_lan_fast_path`) and visitor review.
 - **Synchronized Fail-Closed Actuation (`guard.py`):** `ArrivalGuard` serializes `evaluate()` and `actuate_async()` with an internal lock plus a cross-process file mutex (`actuator.lock`), persists both the 5-minute cooldown (`last-unlock`) and consumed absence episodes (`consumed-returns.json`) across restarts, and re-runs a live `revalidate_unlock()` callback immediately before writing.
@@ -228,6 +240,12 @@ python3 -m pytest
 ```
 
 The tests use temporary storage, generated identifiers and synthetic vectors. The image test skips when OpenCV or NumPy is unavailable. No physical devices or credentials are required.
+
+Build the review add-on from the checkout with `docker build -f addon/local-front-door-ai/Dockerfile .`. When Supervisor supplies only the add-on folder, the builder downloads this repository's public `main` archive and verifies the package files before installation. Refresh the checksums from the repository root after changing package sources, metadata, the license or this README.
+
+```sh
+shasum -a 256 LICENSE README.md pyproject.toml src/local_identity_loop/*.py > addon/local-front-door-ai/source.sha256
+```
 
 ## Model Weight Licensing Notice
 

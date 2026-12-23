@@ -62,14 +62,14 @@ def _suggestion(row, csrf, roles):
       </div>
       <div class="device">{_icon("lan")}{escape(row["label"] or "Unknown device")}
         <code>{escape(row["device"])}</code></div>
-      <form method="post" action="/api/enroll/approve">
+      <form method="post" action="./api/enroll/approve">
         <input type="hidden" name="csrf_token" value="{escape(csrf)}">
         <input type="hidden" name="suggestion_id" value="{escape(str(row["id"]))}">
         <label>Display Name<input name="name" required maxlength="100" placeholder="Enter a new name"
           autocomplete="off"></label>
         <label>Role<select name="role">{options}</select></label>
         <button class="approve">{_icon("check")}Approve as New Person</button>
-        <button formaction="/api/enroll/dismiss" formnovalidate>Dismiss</button>
+        <button formaction="./api/enroll/dismiss" formnovalidate>Dismiss</button>
       </form>
       <small>{_icon("shield")}Links new identity only · Grants zero lock access</small>
     </article>"""
@@ -158,7 +158,7 @@ def render(state, csrf, roles, query=""):
 <body><main>
 <header class="line"><div class="brand"><span class="logo">{_icon("door")}</span>
 <h1>Local Front Door AI</h1><span class="subtitle">Local Review Dashboard</span>{badge}</div>
-<a class="refresh" href="/" aria-label="Refresh dashboard">{_icon("refresh")}Refresh</a></header>
+<a class="refresh" href="./" aria-label="Refresh dashboard">{_icon("refresh")}Refresh</a></header>
 {_posture(state["posture"])}
 <div id="notice" role="status">{escape(message)}</div>
 <h2 class="review">{_icon("review")}Pending Review <span class="pill amber">{len(state["pending"])}</span>
@@ -179,11 +179,11 @@ document.addEventListener('submit', async event => {
   const form = event.target;
   button.disabled = true;
   try {
-    const response = await fetch(button.getAttribute('formaction') || form.action, {
+    const response = await fetch(button.getAttribute('formaction') || form.getAttribute('action'), {
       method: 'POST', body: new URLSearchParams(new FormData(form))
     });
     const result = await response.json();
-    if (response.ok) location.replace('/?' + result.status);
+    if (response.ok) location.replace('./?' + result.status);
     else notice.textContent = result.error;
   } catch {
     notice.textContent = 'Could not confirm the update. Refresh before retrying.';

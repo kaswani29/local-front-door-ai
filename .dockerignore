@@ -9,3 +9,8 @@
 !README.md
 **/__pycache__/
 **/*.pyc
+!addon/
+addon/*
+!addon/local-front-door-ai/
+addon/local-front-door-ai/*
+!addon/local-front-door-ai/run.sh
