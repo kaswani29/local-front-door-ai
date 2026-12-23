@@ -13,11 +13,17 @@ build/
 *.jpg
 *.jpeg
 *.png
+!assets/*.png
+!assets/*.gif
 *.webp
 *.mp4
 *.key
 *.pem
 *.pin
+*.pin.id
+*.pin.sweep
+last-unlock
+consumed-returns.json
 *.onnx
 *.bin
 *.log
@@ -27,4 +33,7 @@ models/
 device-profiles.json
 config.yaml
 config.json
+*.local.yaml
+*.local.yml
+*.local.json
 .DS_Store

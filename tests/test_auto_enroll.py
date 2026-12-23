@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock
 
-from local_identity_loop.auto_enroll import AutoEnrollEngine, extract_wifi_sessions
+from local_identity_loop.auto_enroll import AutoEnrollEngine, WebhookNotifier, extract_wifi_sessions
 from local_identity_loop.face_gallery import FaceGallery
 from local_identity_loop.guard import ArrivalGuard
 from local_identity_loop.privacy import ProfileStore, hmac_mac
@@ -97,3 +97,18 @@ class EnrollTests(unittest.TestCase):
         self.gallery.record_sighting([0., 1.] + [0.]*510, t=800)
         second, = self.engine.scan(rows([800,860,920], key=secrets.token_hex(16)), now=920)
         self.assertEqual(second["person"], "Person #2")
+
+    def test_approve_blocks_existing_identity_and_webhook_requires_https(self):
+        self.gallery.add_embedding("Alex", [0., 1.] + [0.]*510, role="resident")
+        self.gallery.record_sighting(VEC, t=1)
+        suggestion, = self.engine.scan(self.samples, now=120)
+        with self.assertRaises(ValueError):
+            self.engine.approve_suggestion(suggestion["id"], "Alex", "friend")
+        self.assertEqual(self.engine.suggestions("pending")[0]["id"], suggestion["id"])
+        self.assertFalse(self.store.load())
+        with self.assertRaises(ValueError):
+            WebhookNotifier("file:///etc/passwd")
+        with self.assertRaises(ValueError):
+            WebhookNotifier("http://192.0.2.10/hook")
+        self.assertEqual(WebhookNotifier("https://192.0.2.10/hook").url, "https://192.0.2.10/hook")
+        self.assertEqual(WebhookNotifier("http://127.0.0.1:8123/hook").url, "http://127.0.0.1:8123/hook")

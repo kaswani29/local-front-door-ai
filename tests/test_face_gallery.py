@@ -105,3 +105,16 @@ class GalleryTests(unittest.TestCase):
         self.assertEqual(selected, [vec(), vec(.65, 2)])
         self.assertEqual(select_diverse_batch(candidates, [vec()]), [vec(.65, 2)])
         self.assertEqual(select_diverse_batch([vec(), vec(0)]), [])
+
+    def test_delete_person_cleans_unreferenced_managed_crops(self):
+        crops = self.root / "crops"
+        crops.mkdir()
+        managed = crops / "person_a.jpg"
+        external = self.root / "outside.jpg"
+        managed.touch()
+        external.touch()
+        self.g.add_embedding("A", vec(), crop_path=managed)
+        self.g.add_embedding("A", vec(.8), crop_path=external)
+        self.assertEqual(self.g.delete_person("A"), 1)
+        self.assertFalse(managed.exists())
+        self.assertTrue(external.exists())

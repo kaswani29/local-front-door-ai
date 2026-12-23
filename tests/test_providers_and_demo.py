@@ -45,3 +45,12 @@ class ProviderTests(unittest.TestCase):
         for phrase in ("near-duplicate skipped", "novel angle auto-learned", "Person #1 Visitor-1",
                        "Approved Sam", "no lock access", "dry_run_would_unlock", "**0.0s (FIRST)**"):
             self.assertIn(phrase, run.stdout)
+
+    def test_confined_pin_path_rejects_traversal(self):
+        from local_identity_loop.cli import _confined_pin_path
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertEqual(_confined_pin_path(root, "camera.pin"), root / "camera.pin")
+            for bad in ("../outside.pin", "/tmp/outside.pin", "sub/camera.pin", "..", ""):
+                with self.assertRaises(ValueError):
+                    _confined_pin_path(root, bad)

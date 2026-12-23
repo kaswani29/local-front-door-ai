@@ -113,3 +113,21 @@ class GuardTests(unittest.TestCase):
         data = arrival()
         data["people"]["A"]["offline_seconds"] = 299
         self.assertEqual(self.guard.evaluate(300, data, approach=self.camera)["action"], "waiting")
+
+    def test_persisted_consumed_return_survives_restart_and_lock_transport_validation(self):
+        first = self.guard.evaluate(300, arrival(300), approach=self.camera)
+        self.assertEqual(self.guard.actuate(first, DryRunLockActuator(), lambda: True), "dry_run_would_unlock")
+        # Even after cooldown expires on a restarted guard, the same away_since=0 episode stays consumed.
+        restarted = ArrivalGuard(["A"], data_dir=self.guard.directory, clock=lambda: 700)
+        replayed = arrival(300)
+        replayed["last_sample"] = 700
+        replayed["people"]["A"]["return_at"] = 700
+        self.assertEqual(restarted.evaluate(700, replayed, approach=dict(t=700, kind="strict"))["action"], "consumed")
+        for bad_url in ("http://192.0.2.5", "file:///etc/hosts"):
+            with self.assertRaises(ValueError):
+                HomeAssistantLockActuator(bad_url, "lock.entry")
+        for bad_entity in ("lock.entry/../other", "lock.entry?x=1", "switch.entry"):
+            with self.assertRaises(ValueError):
+                HomeAssistantLockActuator("https://192.0.2.5", bad_entity)
+        with self.assertRaises(ValueError):
+            HomeAssistantLockActuator("https://192.0.2.5", "lock.entry", mqtt_host="192.0.2.6", mqtt_topic="lock/cmd")

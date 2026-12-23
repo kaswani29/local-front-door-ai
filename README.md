@@ -8,10 +8,14 @@
 
 A phone returns after a confirmed absence. A camera sees a face. Which signal arrived first? Is the face familiar? Should the two observations be linked? The loop keeps these decisions separate. Only an explicit access policy can authorize a lock command.
 
-- **Private by design.** Device identifiers are keyed locally. The built-in stores persist zero raw MAC addresses. Embeddings and visit histories are still sensitive.
-- **Conservative departures, fast returns.** A live reply can accelerate a confirmed return. A silent LAN never overrides a home decision.
-- **Human review.** Approving a suggestion links identity evidence. It grants no lock access, even with the resident role.
-- **Fail-closed actuation.** Empty allowlist, visual unlock off, dry-run by default. The CLI has no physical unlock command.
+- **Private by design.** Device identifiers are keyed locally with 256-bit HMAC-SHA256. The built-in stores filter raw MAC formats and persist owner-only (`0600`) SQLite WAL files. Embeddings and visit histories are still sensitive.
+- **Conservative departures, fast returns.** A live reply can accelerate a confirmed return. A silent LAN never overrides a home decision, and physical lock automation requires an authoritative primary absence provider (router or Home Assistant).
+- **Human review.** Approving a suggestion links identity evidence for a new person. It cannot silently attach new devices or faces to an existing resident, and it grants zero lock access.
+- **Fail-closed actuation.** Empty allowlist, visual unlock off, dry-run by default, HTTPS required for credential-bearing requests, and zero physical unlock commands in the CLI.
+
+<p align="center">
+  <img src="assets/hero_architecture.png" alt="local-identity-loop modular architecture showing standalone and swappable layers across vision, presence, human review, and fail-closed actuation" width="100%">
+</p>
 
 ## Try it in under a minute
 
@@ -21,7 +25,11 @@ From the repository root with Python 3.10 or later, run
 python3 examples/demo_synthetic.py
 ```
 
-The walkthrough uses seeded synthetic 512-dimensional vectors and a temporary directory. It skips a near-duplicate, learns a new angle, pairs a fictional visitor with a phone, and approves the suggestion. The simulated resident return ends in `dry_run_would_unlock`. The six rows in the scorecard are offsets from the first observation, even when it precedes the trip reference time.
+<p align="center">
+  <img src="assets/demo_walkthrough.gif" alt="Animated 5-step walkthrough of examples/demo_synthetic.py showing diversity-gated face learning, cross-signal auto-enrollment, human review, fail-closed arrival guard, and the 6-signal zero-based scorecard" width="100%">
+</p>
+
+The walkthrough uses seeded synthetic 512-dimensional vectors and a temporary directory. It skips a near-duplicate (`0.995`), learns a novel angle (`0.652`), pairs a fictional visitor with a phone, and approves the suggestion without granting lock access. The simulated resident return ends in `dry_run_would_unlock`. The six rows in the scorecard are offsets from the first observation, even when it precedes the trip reference time.
 
 ## Architecture
 
@@ -52,6 +60,14 @@ flowchart TD
 ```
 
 This is a Python toolkit with a collection worker. `watch` samples presence, scans for proposals, and optionally consumes Frigate person snapshots. Supply camera approach events, indoor observations, BLE evidence, and a live safety callback in your own controller to use the guard and scorecard. The worker never starts a lock controller.
+
+## Why Diversity-Gated Continuous Learning?
+
+Frigate 0.16's face recognition documentation cautions against bulk-training similar frames because near-duplicate images skew a person's gallery toward one angle and lighting condition. `face_gallery.py` prevents gallery collapse with three hard guardrails: a strict **redundancy ceiling (`max_sim < 0.82`)**, **protected `enrolled`/`photo` anchor slots** that never evict as the 25-sample auto-learned FIFO rotates, and **4× photo enrollment augmentation** (`orig`, horizontal `flip`, monochrome `ir_gray`, and `0.78×` `shadow`).
+
+<p align="center">
+  <img src="assets/diversity_vs_naive.png" alt="Diversity-gated gallery versus naive bulk auto-training across lighting and angle drift, showing exact thresholds, protected anchor slots, and 4x photo augmentation" width="100%">
+</p>
 
 ## Mix & Match — Use Standalone or Swap Any Layer
 
@@ -162,6 +178,20 @@ def read_camera(open_stream):
 ```
 
 Consume the stream inside the context. Use interleaved TCP media. The ephemeral loopback URL retains credentials for the decoder, so keep it out of logs and process arguments. The relay compares the certificate on each connection before forwarding any client data. A local process with access to the same host remains part of the trust boundary.
+
+## Security & Privacy Design
+
+Before public release, every module, SQL query, transport boundary, and storage path underwent an independent dual-model security and privacy audit. Key enforced controls:
+
+- **Privilege Separation (`auto_enroll.py` ↔ `guard.py`):** Approving a pending identity suggestion never modifies `ArrivalGuard.allowlist` and refuses to attach new devices or face embeddings to an already-enrolled identity or resident unless a caller explicitly opts in with `allow_existing=True`.
+- **Authoritative Presence Contract (`presence.py`):** Missing samples never establish absence. Use an authoritative primary provider (Home Assistant or router association callback) to confirm `away` before enabling physical lock actuation; keep `LanArpPresenceProvider` for fast-return acceleration (`merge_lan_fast_path`) and visitor review.
+- **Synchronized Fail-Closed Actuation (`guard.py`):** `ArrivalGuard` serializes `evaluate()` and `actuate_async()` with an internal lock plus a cross-process file mutex (`actuator.lock`), persists both the 5-minute cooldown (`last-unlock`) and consumed absence episodes (`consumed-returns.json`) across restarts, and re-runs a live `revalidate_unlock()` callback immediately before writing.
+- **Verified Transports & Input Bounds (`presence.py`, `guard.py`, `auto_enroll.py`, `cli.py`, `secure_rtsp.py`):**
+  - Home Assistant REST and webhook clients require `https://` by default (loopback `http://` allowed for local webhooks) and reject HTTP 3xx credential redirects.
+  - Home Assistant entity IDs are strictly validated (`lock.<slug>`, `device_tracker.<slug>`), remote MQTT lock actuation requires both `mqtt_tls` and `mqtt_auth`, and MQTT snapshot ingestion bounds payloads to 10 MiB.
+  - `secure_rtsp.py` enforces TLS 1.2+, compares the peer SHA-256 DER pin in constant time before reading a single client byte, binds its relay strictly to `127.0.0.1`, and confines `pin_file` to the private data directory.
+- **Private Local Storage (`_storage.py`, `privacy.py`, `face_gallery.py`):** Keys, pins, profiles, cooldown state, and SQLite WAL/SHM sidecars are stored with owner-only (`0600`) POSIX permissions and `O_NOFOLLOW` regular-file checks. Labels reject colon, hyphen, underscore, dotted, and 12-hex MAC formats. Deleting a person removes both gallery rows and unreferenced managed files under `crops/`.
+- **Public-Release Hygiene:** Tracked files contain zero production secrets, private LAN IPs (RFC 5737 documentation addresses only), raw MACs, or personal paths — verified continuously by `test_repository_contains_only_documentation_addresses`.
 
 ## Development
 

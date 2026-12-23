@@ -129,9 +129,30 @@ class FaceGallery(Database):
             self._cap(db, target)
             db.execute("DELETE FROM people WHERE name=?", (source,))
 
+    def _unlink_managed_crops(self, db, candidates):
+        root = self.db_path.parent / "crops"
+        if root.is_symlink() or not root.is_dir():
+            return
+        resolved_root = root.resolve()
+        for (old,) in candidates:
+            if not old:
+                continue
+            if db.execute("""SELECT 1 FROM embeddings WHERE crop_path=?
+                              UNION ALL SELECT 1 FROM sightings WHERE crop_path=?""", (old, old)).fetchone():
+                continue
+            path = Path(old)
+            if not path.is_symlink() and path.resolve().is_relative_to(resolved_root) and path.is_file():
+                path.unlink(missing_ok=True)
+
     def delete_person(self, name):
         with self.connect(True) as db:
-            return db.execute("DELETE FROM people WHERE name=?", (name,)).rowcount
+            crops = db.execute("""SELECT DISTINCT crop_path FROM embeddings WHERE person=? AND crop_path IS NOT NULL
+                                  UNION SELECT DISTINCT crop_path FROM sightings WHERE person=? AND crop_path IS NOT NULL""",
+                               (name, name)).fetchall()
+            deleted = db.execute("DELETE FROM people WHERE name=?", (name,)).rowcount
+            if deleted and crops:
+                self._unlink_managed_crops(db, crops)
+            return deleted
 
     def _add(self, db, person, vec, source, crop_path):
         if source not in ("enrolled", "photo", "auto_learned"):
@@ -216,15 +237,7 @@ class FaceGallery(Database):
                      and det_score >= 0.72 and face_px >= 52 and sharpness >= 45.)
             if learn:
                 self._add(db, result["person"], vec, "auto_learned", crop)
-            for (old,) in expired:
-                if db.execute("""SELECT 1 FROM embeddings WHERE crop_path=?
-                                  UNION ALL SELECT 1 FROM sightings WHERE crop_path=?""", (old, old)).fetchone():
-                    continue
-                # Only remove files in the gallery's managed crops directory.
-                path = Path(old)
-                root = self.db_path.parent / "crops"
-                if not root.is_symlink() and path.resolve().is_relative_to(root.resolve()) and path.is_file():
-                    path.unlink(missing_ok=True)
+            self._unlink_managed_crops(db, expired)
             return dict(result, cluster=cluster, sighting_id=row.lastrowid, auto_learned=learn)
 
     def name_cluster(self, cluster_or_id, name, role="friend", max_samples=12):

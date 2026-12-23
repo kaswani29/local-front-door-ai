@@ -37,6 +37,11 @@ class Database:
         with self.connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript(self.schema)
+        if os.name == "posix":
+            for suffix in ("-wal", "-shm"):
+                sidecar = Path(str(self.db_path) + suffix)
+                if sidecar.exists() and not sidecar.is_symlink():
+                    os.chmod(sidecar, 0o600)
 
     @contextmanager
     def connect(self, write=False):

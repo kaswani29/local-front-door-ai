@@ -8,6 +8,7 @@ import select
 import socket
 import socketserver
 import ssl
+import stat
 import subprocess
 import sys
 import tempfile
@@ -58,7 +59,12 @@ class CertPinStore:
     def load(self):
         if self.path.is_symlink():
             raise PermissionError("Refusing linked pin")
-        digest = self.path.read_text(encoding="ascii").strip()
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        with os.fdopen(os.open(self.path, flags), "rb") as stream:
+            mode = os.fstat(stream.fileno()).st_mode
+            if not stat.S_ISREG(mode):
+                raise PermissionError("Pin must be a regular file")
+            digest = stream.read(128).decode("ascii").strip()
         if not re.fullmatch("[a-f0-9]{64}", digest):
             raise ValueError("Invalid certificate pin")
         return digest
@@ -70,8 +76,9 @@ class CertPinStore:
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=self.path.parent)
         try:
+            if os.name == "posix":
+                os.fchmod(fd, 0o600)
             with os.fdopen(fd, "w", encoding="ascii") as stream:
-                os.chmod(tmp, 0o600)
                 stream.write(digest + "\n")
                 stream.flush()
                 os.fsync(stream.fileno())
@@ -91,6 +98,7 @@ class CertPinStore:
 @contextmanager
 def _tls(host, port, timeout):
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.check_hostname = False
     context.verify_mode = ssl.CERT_NONE  # DER pin replaces CA trust.
     with socket.create_connection((host, port), timeout) as raw:

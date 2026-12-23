@@ -2,17 +2,32 @@
 import argparse
 import json
 import os
+import re
 import time
+from pathlib import Path
 
 from ._storage import mutex
 from .auto_enroll import AutoEnrollEngine, WebhookNotifier
 from .config import get_data_dir, load_config
 from .face_gallery import FaceGallery, VALID_ROLES
 from .presence import HomeAssistantPresenceProvider, LanArpPresenceProvider, PresenceHistoryStore
-from .privacy import ProfileStore, atomic_write_text, hmac_mac, load_or_create_hmac_key
+from .privacy import ProfileStore, atomic_write_text, hmac_mac, load_or_create_hmac_key, read_private_text
 from .providers import select_onnx_providers
 from .scorecard import SignalScorecard, format_report
 from .secure_rtsp import ArpCameraResolver, parse_rtsps_endpoint, pin_camera_cert
+
+MAX_SNAPSHOT_BYTES = 10 * 1024 * 1024
+
+
+def _confined_pin_path(directory: Path, filename: str) -> Path:
+    if (not isinstance(filename, str) or not filename or "/" in filename or "\\" in filename
+            or filename in (".", "..") or not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", filename)):
+        raise ValueError("pin_file must be a simple filename inside data_dir")
+    resolved_root = directory.resolve()
+    candidate = (directory / filename)
+    if candidate.is_symlink() or not candidate.resolve().is_relative_to(resolved_root):
+        raise ValueError("pin_file escapes data_dir")
+    return candidate
 
 
 def parser():
@@ -65,7 +80,7 @@ def _watch(cfg, directory, history, engine, broker):
             client.subscribe("frigate/+/person/snapshot")
 
         def snapshot(client, userdata, msg):
-            if not msg.payload or msg.retain:
+            if not msg.payload or msg.retain or len(msg.payload) > MAX_SNAPSHOT_BYTES:
                 return
             image = cv2.imdecode(np.frombuffer(msg.payload, dtype=np.uint8), cv2.IMREAD_COLOR)
             if image is not None:
@@ -100,7 +115,7 @@ def run(args):
         return dict(detected=available, selected=select_onnx_providers(available, cfg.gallery.preferred))
     if args.group == "rtsp":
         url = os.environ[cfg.rtsp.url_env]
-        pin = directory / cfg.rtsp.pin_file
+        pin = _confined_pin_path(directory, cfg.rtsp.pin_file)
         if args.action == "pin":
             return pin_camera_cert(url, pin, args.replace)
         host, _ = parse_rtsps_endpoint(url)
@@ -110,13 +125,13 @@ def run(args):
 
         def reserve_sweep():
             now = time.time()
-            if sweep.exists() and not now - float(sweep.read_text()) >= 300:
+            if (sweep.exists() or sweep.is_symlink()) and not now - float(read_private_text(sweep)) >= 300:
                 return False
             atomic_write_text(sweep, str(now))
             return True
 
         with mutex(pin.with_name(pin.name + ".lock")):
-            expected = binding.read_text().strip() if binding.exists() else None
+            expected = read_private_text(binding).strip() if (binding.exists() or binding.is_symlink()) else None
             resolver = ArpCameraResolver(identify=lambda mac: hmac_mac(key, mac),
                                          expected_id=expected, reserve_sweep=reserve_sweep)
             addr = resolver.resolve(host)

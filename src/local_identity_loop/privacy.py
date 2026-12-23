@@ -40,7 +40,7 @@ def is_stable_id(key) -> bool:
 
 def safe_label(label):
     if not isinstance(label, str) or re.search(
-        r"(?i)(?:[0-9a-f]{1,2}[:-]){5}[0-9a-f]{1,2}|\b[0-9a-f]{12}\b", label
+        r"(?i)(?:[0-9a-f]{1,2}[:\-_]){5}[0-9a-f]{1,2}|(?:[0-9a-f]{4}\.){2}[0-9a-f]{4}|\b[0-9a-f]{12}\b", label
     ):
         raise ValueError("Use a descriptive label without a hardware address")
     return label
@@ -56,14 +56,32 @@ def _parent(path):
 def _staged(path, text):
     fd, tmp = tempfile.mkstemp(dir=path.parent)
     try:
+        if os.name == "posix":
+            os.fchmod(fd, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            os.chmod(tmp, 0o600)
             f.write(text)
             f.flush()
             os.fsync(f.fileno())
         yield tmp
     finally:
         Path(tmp).unlink(missing_ok=True)
+
+
+def read_private_text(path, *, require_owner_only=False, max_bytes=1048576) -> str:
+    path = Path(path)
+    if path.is_symlink():
+        raise PermissionError("Refusing symbolic link")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    with os.fdopen(os.open(path, flags), "rb") as f:
+        mode = os.fstat(f.fileno()).st_mode
+        if not stat.S_ISREG(mode):
+            raise PermissionError("Expected a regular file")
+        if require_owner_only and os.name == "posix" and mode & 0o077:
+            raise PermissionError("File must be owner-only")
+        raw = f.read(max_bytes + 1)
+        if len(raw) > max_bytes:
+            raise ValueError("File exceeds maximum allowed size")
+        return raw.decode("utf-8")
 
 
 def load_or_create_hmac_key(path) -> bytes:
@@ -102,9 +120,9 @@ class ProfileStore:
         self.path = Path(data_dir) / "device-profiles.json"
 
     def load(self):
-        if not self.path.exists():
+        if not self.path.exists() and not self.path.is_symlink():
             return {}
-        profiles = json.loads(self.path.read_text(encoding="utf-8"))
+        profiles = json.loads(read_private_text(self.path))
         for key, value in profiles.items():
             if not is_stable_id(key):
                 raise ValueError("Expected a keyed identifier")

@@ -151,3 +151,21 @@ class PrivacyPresenceTests(unittest.TestCase):
         provider = LanArpPresenceProvider(secrets.token_bytes(32), table=lambda: next(snapshots),
                                          probe=lambda ip: True)
         self.assertEqual(provider.observe(0), {})
+
+    def test_extended_mac_label_filtering_and_ha_https_validation(self):
+        from local_identity_loop.privacy import safe_label
+        for bad in ("_".join(["02", "00", "00", "00", "00", "01"]), ".".join(["0200", "0000", "0001"])):
+            with self.assertRaises(ValueError):
+                safe_label(bad)
+        self.assertEqual(safe_label("Alex Phone"), "Alex Phone")
+        with self.assertRaises(ValueError):
+            HomeAssistantPresenceProvider("http://192.0.2.1", {"device_tracker.demo": KEY})
+        with self.assertRaises(ValueError):
+            HomeAssistantPresenceProvider("https://192.0.2.1", {"device_tracker.demo/../x": KEY})
+        if os.name == "posix":
+            store = ProfileStore(self.root)
+            target = self.root / "other.json"
+            target.write_text("{}")
+            store.path.symlink_to(target)
+            with self.assertRaises(PermissionError):
+                store.load()

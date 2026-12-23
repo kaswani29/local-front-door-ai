@@ -3,11 +3,13 @@ import errno
 import ipaddress
 import json
 import os
+import re
 import socket
 import time
 import urllib.request
 from abc import ABC, abstractmethod
 from collections import defaultdict
+from urllib.parse import urlsplit
 
 from ._storage import Database
 from .privacy import hmac_mac, is_stable_id, safe_label
@@ -129,6 +131,8 @@ def probe_ip_live(ip_str, timeout=0.35):
 
 
 class LanArpPresenceProvider(PresenceProvider):
+    """On-link ARP/NDP live probes. Use for fast-return acceleration and visit review,
+    not as the sole authoritative absence source for physical lock actuation."""
     name = "lan"
     parse = staticmethod(parse_neighbors)
 
@@ -179,8 +183,24 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         raise PermissionError("Refusing credential redirect")
 
 
-def ha_request(base_url, path, bearer_env, data=None):
-    req = urllib.request.Request(base_url.rstrip("/") + path,
+def validate_http_url(url, *, allow_insecure_http=False, allow_loopback_http=False) -> str:
+    if not isinstance(url, str) or any(ord(c) < 33 for c in url):
+        raise ValueError("Invalid HTTP URL")
+    parsed = urlsplit(url)
+    scheme = parsed.scheme.lower()
+    if not parsed.hostname or parsed.username or parsed.password:
+        raise ValueError("URL must include a host without embedded credentials")
+    if scheme == "https":
+        return url
+    is_loopback = parsed.hostname in ("127.0.0.1", "localhost", "::1")
+    if scheme == "http" and (allow_insecure_http or (allow_loopback_http and is_loopback)):
+        return url
+    raise ValueError("HTTPS is required for credential-bearing requests")
+
+
+def ha_request(base_url, path, bearer_env, data=None, *, allow_insecure_http=False):
+    clean_base = validate_http_url(base_url, allow_insecure_http=allow_insecure_http).rstrip("/")
+    req = urllib.request.Request(clean_base + path,
         data=None if data is None else json.dumps(data).encode(),
         headers={"Authorization": "Bearer " + os.environ[bearer_env], "Content-Type": "application/json"})
     with urllib.request.build_opener(_NoRedirect()).open(req, timeout=5) as response:
@@ -190,14 +210,17 @@ def ha_request(base_url, path, bearer_env, data=None):
 class HomeAssistantPresenceProvider(PresenceProvider):
     name = "home_assistant"
 
-    def __init__(self, base_url, entities, bearer_env="HA_TOKEN"):
-        if any(not k.startswith("device_tracker.") or not is_stable_id(v) for k,v in entities.items()):
+    def __init__(self, base_url, entities, bearer_env="HA_TOKEN", *, allow_insecure_http=False):
+        validate_http_url(base_url, allow_insecure_http=allow_insecure_http)
+        if any(not re.fullmatch(r"device_tracker\.[a-z0-9_]+", k) or not is_stable_id(v) for k, v in entities.items()):
             raise ValueError("Map device_tracker entities to stable IDs")
         self.base_url, self.entities, self.bearer_env = base_url, entities, bearer_env
+        self.allow_insecure_http = allow_insecure_http
 
     def observe(self, now):
         states = {"home": "online", "not_home": "offline"}
-        rows = ha_request(self.base_url, "/api/states", self.bearer_env)
+        rows = ha_request(self.base_url, "/api/states", self.bearer_env,
+                          allow_insecure_http=self.allow_insecure_http)
         return _validate({self.entities[r["entity_id"]]: {"state": states[r["state"]], "label": r["entity_id"]}
                           for r in rows if r["entity_id"] in self.entities and r["state"] in states})
 

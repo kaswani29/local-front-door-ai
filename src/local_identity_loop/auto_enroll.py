@@ -6,7 +6,7 @@ from datetime import datetime
 
 from ._storage import Database, mutex
 from .face_gallery import VALID_ROLES
-from .presence import MAX_SAMPLE_GAP
+from .presence import MAX_SAMPLE_GAP, _NoRedirect, validate_http_url
 from .privacy import is_stable_id, safe_label
 
 
@@ -69,15 +69,15 @@ def matching_rules(timestamp, rules):
 
 
 class WebhookNotifier:
-    def __init__(self, url):
-        self.url = url
+    def __init__(self, url, *, allow_insecure_http=False):
+        self.url = validate_http_url(url, allow_insecure_http=allow_insecure_http, allow_loopback_http=True)
 
     def notify(self, suggestion):
         payload = {k: suggestion[k] for k in ("id", "person", "cluster", "schedule")}
         payload["actions"] = ["approve", "dismiss"]
         request = urllib.request.Request(self.url, json.dumps(payload).encode(),
                                          {"Content-Type": "application/json"})
-        with urllib.request.urlopen(request, timeout=5):
+        with urllib.request.build_opener(_NoRedirect()).open(request, timeout=5):
             pass
 
 
@@ -176,7 +176,7 @@ class AutoEnrollEngine(Database):
             return db.execute("UPDATE suggestions SET status='dismissed' WHERE id=? AND status='pending'",
                               (suggestion_id,)).rowcount
 
-    def approve_suggestion(self, suggestion_id, name, role="friend"):
+    def approve_suggestion(self, suggestion_id, name, role="friend", *, allow_existing=False):
         if role not in VALID_ROLES or not safe_label(name).strip() or name.startswith("Person #"):
             raise ValueError("Provide a name and a valid role")
         with mutex(self.db_path.with_suffix(".lock")), self.connect(True) as db:
@@ -185,13 +185,22 @@ class AutoEnrollEngine(Database):
             if not row:
                 raise ValueError("Suggestion is not pending")
             source, device, cluster = row["person"], row["device"], row["cluster"]
-            linked = self.profiles.load().get(device)
+            loaded_profiles = self.profiles.load()
+            linked = loaded_profiles.get(device)
             if linked and linked["person"] != name:
                 raise ValueError("Conflicting device profile")
             with self.gallery.connect() as faces:
+                existing_person = faces.execute("SELECT role FROM people WHERE name=?", (name,)).fetchone()
                 owners = {r[0] for r in faces.execute("SELECT person FROM sightings WHERE cluster=?", (cluster,))}
             if not owners or owners - {None, name}:
                 raise ValueError("Cluster expired or was assigned elsewhere")
+            existing_profile = any(
+                k != device and v.get("person") == name for k, v in loaded_profiles.items()
+            )
+            if (existing_person or existing_profile) and not allow_existing:
+                raise ValueError("Identity already exists; pass allow_existing=True to attach new evidence")
+            if existing_person and existing_person["role"] == "resident" and not allow_existing:
+                raise ValueError("Refusing to attach enrollment evidence to an existing resident")
             # Retrying after an interrupted file write can reuse a named cluster.
             if None in owners:
                 self.gallery.name_cluster(cluster, name, role)

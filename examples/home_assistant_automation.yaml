@@ -2,9 +2,9 @@
 # Set identity_review_webhook in HA's private secrets file. Replace the notify target.
 shell_command:
   identity_approve: >-
-    local-identity-loop enroll approve {{ suggestion | int }} "{{ chosen_name | regex_replace('[^a-zA-Z0-9 -]', '') }}" --role friend
+    local-identity-loop enroll approve --role friend -- {{ suggestion | int }} "{{ chosen_name | regex_replace('[^a-zA-Z0-9 -]', '') }}"
   identity_dismiss: >-
-    local-identity-loop enroll dismiss {{ suggestion | int }}
+    local-identity-loop enroll dismiss -- {{ suggestion | int }}
 
 automation:
   - alias: Review local identity suggestion
