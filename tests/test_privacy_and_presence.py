@@ -132,7 +132,7 @@ class PrivacyPresenceTests(unittest.TestCase):
             "README.md", "LICENSE", "Dockerfile", "docker-compose.yml", ".gitignore",
             ".dockerignore", "pyproject.toml",
         )]
-        for folder in ("src/local_identity_loop", "tests", "examples", "scripts", ".github/workflows"):
+        for folder in ("src/local_identity_loop", "tests", "examples", "deploy", "scripts", ".github/workflows"):
             paths.extend(p for p in (root / folder).rglob("*")
                          if p.is_file() and p.suffix in (".py", ".sh", ".yaml", ".yml"))
         for path in paths:

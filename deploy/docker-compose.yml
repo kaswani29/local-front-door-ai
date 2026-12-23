@@ -1,0 +1,75 @@
+# From deploy/, create ./data owned by UID 10001 (mode 0700) and keep .env private.
+# Set CAMERA_SLUG and STREAM_LOGIN (URL-encoded bridge username:password).
+# Adjust the porch polygon in frigate_snippet.yaml before starting Compose.
+services:
+  wyze-bridge:
+    image: mrlt8/wyze-bridge:latest
+    environment:
+      WYZE_EMAIL: ${WYZE_EMAIL:?required}
+      WYZE_PASSWORD: ${WYZE_PASSWORD:?required}
+      API_ID: ${API_ID:?required}
+      API_KEY: ${API_KEY:?required}
+      WB_AUTH: "true"
+      WB_USERNAME: ${WB_USERNAME:?required}
+      WB_PASSWORD: ${WB_PASSWORD:?required}
+      RTSP_API: "yes"
+      TZ: ${TZ:-UTC}
+    ports:
+      - "127.0.0.1:8554:8554" # RTSP
+      - "127.0.0.1:8888:8888" # HLS
+      - "127.0.0.1:8889:8889" # WebRTC
+      - "127.0.0.1:5000:5000" # Web UI
+    volumes:
+      - ./config:/config
+      - bridge-state:/tokens
+
+  mqtt:
+    image: eclipse-mosquitto:2
+    networks: [events]
+    configs:
+      - source: broker
+        target: /mosquitto/config/mosquitto.conf
+
+  frigate:
+    image: ghcr.io/blakeblackshear/frigate:stable
+    shm_size: "256mb"
+    depends_on: [wyze-bridge, mqtt]
+    networks: [default, events]
+    environment:
+      FRIGATE_STREAM_URL: rtsp://${STREAM_LOGIN:?required}@wyze-bridge:8554/${CAMERA_SLUG:?required}
+    volumes:
+      - frigate-config:/config
+      - ./frigate_snippet.yaml:/config/config.yml:ro
+      - frigate-media:/media/frigate
+
+  local-front-door-ai:
+    build: ..
+    # Docker forwards to the container interface. Only this service joins review.
+    # For a native process use: local-front-door-ai ui --host 127.0.0.1 --port 8765
+    command: ["ui", "--host", "local-front-door-ai", "--port", "8765", "--i-understand-lan-exposure"]
+    networks: [review]
+    ports:
+      - "127.0.0.1:8765:8765"
+    environment:
+      HA_TOKEN: ${HA_TOKEN:-}
+      ENROLL_WEBHOOK_URL: ${ENROLL_WEBHOOK_URL:-}
+    volumes:
+      - ./data:/data
+    # Review only. To collect separately, share ./data with a worker built
+    # with BACKEND=cpu, join it to events and configure primary presence.
+    # Worker command: ["watch", "--mqtt-host", "mqtt"]
+
+configs:
+  broker:
+    # No published port. Never use anonymous MQTT for physical access control.
+    content: |
+      listener 1883
+      allow_anonymous true
+networks:
+  events:
+    internal: true
+  review: {}
+volumes:
+  bridge-state:
+  frigate-config:
+  frigate-media:

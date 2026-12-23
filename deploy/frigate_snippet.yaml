@@ -1,0 +1,38 @@
+# Frigate 0.16. Set FRIGATE_STREAM_URL in the container environment.
+mqtt:
+  enabled: true
+  host: mqtt
+  topic_prefix: frigate
+
+face_recognition:
+  enabled: true
+  model_size: small # small or large
+  recognition_threshold: 0.9
+  min_area: 750
+  blur_confidence_filter: true
+  min_faces: 1
+
+cameras:
+  front_door:
+    ffmpeg:
+      inputs:
+        - path: "{FRIGATE_STREAM_URL}"
+          roles: [detect]
+    detect:
+      enabled: true
+    objects:
+      track: [person]
+    # Replace this normalized example with your own porch boundary.
+    zones:
+      porch:
+        coordinates: "0.15,0.55,0.85,0.55,0.95,0.98,0.05,0.98"
+        objects: [person]
+    # frigate/<camera>/person/snapshot feeds the optional watch worker.
+    mqtt:
+      enabled: true
+      crop: true
+      height: 720
+
+# For frigate/events require type != 'end', after.camera == 'front_door',
+# 'porch' in after.current_zones and after.sub_label = [name, confidence].
+# Train the native gallery separately. Dashboard approval never updates Frigate.

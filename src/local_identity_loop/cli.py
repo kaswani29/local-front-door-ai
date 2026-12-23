@@ -36,6 +36,12 @@ def parser():
     root.add_argument("--data-dir")
     groups = root.add_subparsers(dest="group", required=True)
     groups.add_parser("providers")
+    ui = groups.add_parser("ui", help="Serve the local identity review dashboard")
+    ui.add_argument("--host", default="127.0.0.1", help="Bind address (default: 127.0.0.1)")
+    ui.add_argument("--port", type=int, default=8765, help="HTTP port (default: 8765)")
+    ui.add_argument("--demo", action="store_true", help="Use disposable synthetic data")
+    ui.add_argument("--i-understand-lan-exposure", action="store_true",
+                    help="Allow non-loopback HTTP without authentication or encryption")
     watch = groups.add_parser("watch", help="Collect presence and scan for suggestions")
     watch.add_argument("--mqtt-host", help="Also ingest Frigate person snapshots")
     for group, commands in {
@@ -105,6 +111,20 @@ def _watch(cfg, directory, history, engine, broker):
 def run(args):
     cfg = load_config(args.config)
     directory = get_data_dir(args.data_dir or cfg.data_dir)
+    if args.group == "ui":
+        from .web_ui import create_server
+        with create_server(directory, cfg, host=args.host, port=args.port, demo=args.demo,
+                           allow_lan=args.i_understand_lan_exposure) as server:
+            host = f"[{server.server_name}]" if ":" in server.server_name else server.server_name
+            mode = "DEMO · temporary synthetic data" if args.demo else "Local data"
+            print(f"Local Front Door AI · {mode} · http://{host}:{server.server_port}\n"
+                  "Review only · No lock endpoints · HTTP without authentication · Ctrl-C to stop",
+                  flush=True)
+            try:
+                server.serve_forever()
+            except KeyboardInterrupt:
+                pass
+        return
     if args.group == "providers":
         try:
             import onnxruntime
@@ -173,7 +193,8 @@ def main(argv=None):
         value = run(args)
     except (KeyError, OSError, ValueError, ImportError, RuntimeError) as exc:
         command.error(f"{type(exc).__name__} during {args.group}. Check configuration and local state.")
-    print(value if isinstance(value, str) else json.dumps(value, indent=2))
+    if args.group != "ui":
+        print(value if isinstance(value, str) else json.dumps(value, indent=2))
 
 
 if __name__ == "__main__":

@@ -16,9 +16,21 @@ A phone returns after a confirmed absence. A camera sees a face. Which signal ar
 - **Human review.** Approving a suggestion links identity evidence for a new person. It cannot silently attach new devices or faces to an existing resident, and it grants zero lock access.
 - **Fail-closed actuation.** Empty allowlist, visual unlock off, dry-run by default, HTTPS required for credential-bearing requests, and zero physical unlock commands in the CLI.
 
-<p align="center">
-  <img src="assets/hero_architecture.png" alt="local-identity-loop modular architecture showing standalone and swappable layers across vision, presence, human review, and fail-closed actuation" width="100%">
-</p>
+## Web Review Dashboard
+
+```sh
+local-front-door-ai ui --demo
+```
+
+Or run directly from this checkout with Python 3.10+ and no installation.
+
+```sh
+PYTHONPATH=src python3 -m local_identity_loop ui --demo
+```
+
+Open **http://127.0.0.1:8765** to review two fictional Wi-Fi + face matches, inspect gallery slots and compare six arrival signals. Ctrl-C removes the temporary demo. Omit `--demo` to use your local stores. Both CLI names work.
+
+<img src="assets/web_ui_preview.png" alt="Local review dashboard with two pending identities, protected face anchors and six arrival signal timings" width="100%">
 
 ## Try it in under a minute
 
@@ -35,6 +47,10 @@ python3 examples/demo_synthetic.py
 The walkthrough uses seeded synthetic 512-dimensional vectors and a temporary directory. It skips a near-duplicate (`0.995`), learns a novel angle (`0.652`), pairs a fictional visitor with a phone, and approves the suggestion without granting lock access. The simulated resident return ends in `dry_run_would_unlock`. The six rows in the scorecard are offsets from the first observation, even when it precedes the trip reference time.
 
 ## Architecture
+
+<p align="center">
+  <img src="assets/hero_architecture.png" alt="local-identity-loop modular architecture showing standalone and swappable layers across vision, presence, human review, and fail-closed actuation" width="100%">
+</p>
 
 ```mermaid
 flowchart TD
@@ -139,6 +155,14 @@ The image runs as UID 10001 with XDG storage under `/data`. The default `core` b
 3. Optionally install [the automation package](examples/home_assistant_automation.yaml). Configure a private webhook ID, a mobile notification target, and `ENROLL_WEBHOOK_URL` in the worker environment. The example assumes the CLI is on the HA process PATH with access to the same data directory. For isolated HA installations, keep review in the CLI or provide a trusted local command bridge. Approve prompts for a display name and always assigns the friend role. Dismiss leaves the identity unlinked.
 4. For an optional camera stack, use [the Compose example](examples/docker-compose.wyze-frigate.yml). Set `LOOP_CONFIG` to your absolute YAML path, supply the bridge variables listed there, and set `STREAM_LOGIN` to the URL-encoded bridge username and password separated by a colon. Set `CAMERA_SLUG` to the bridge stream name. Run `docker compose -f examples/docker-compose.wyze-frigate.yml up --build`. The internal MQTT broker allows anonymous access only on its isolated Compose network. Do not expose its port. The worker subscribes to [Frigate person snapshots](https://docs.frigate.video/integrations/mqtt/), ignores retained images and records embeddings without auto-learning. The bridge leg uses plain RTSP inside the deployment. For authenticated camera transport use the pinned relay.
 
+### Copy-Paste Deployment (`deploy/`)
+
+| Template | Provides | Safety notes |
+|---|---|---|
+| [Docker Compose](deploy/docker-compose.yml) | Wyze Bridge, Frigate, internal MQTT and the review UI | Supply credentials privately. Create `deploy/data` for UID 10001. Published ports use host loopback. Run a separate worker to collect observations. |
+| [Frigate 0.16](deploy/frigate_snippet.yaml) | Native face recognition, porch events and cropped MQTT snapshots | Edit the zone and train Frigate separately. Keep the anonymous example broker isolated. |
+| [Home Assistant automation](deploy/home_assistant_automation.yaml) | Optional physical unlock with camera, zone, resident, confidence and return checks, then relock after 30 seconds | Use protected MQTT. Replace the entities, provide a confirmed-return sensor and test with notifications while the enable switch is off. |
+
 ### Data and review
 
 The directory lookup order is explicit override, `LOCAL_IDENTITY_DATA_DIR`, `$XDG_DATA_HOME/local-identity-loop`, then `~/.local/share/local-identity-loop`. Keep the directory private. POSIX files use owner-only permissions. On Windows configure equivalent ACLs. The key, device profiles, gallery, enrollment and scorecard databases belong together. Back them up securely. Losing the key breaks device continuity.
@@ -184,8 +208,7 @@ Consume the stream inside the context. Use interleaved TCP media. The ephemeral 
 
 ## Security & Privacy Design
 
-Before public release, every module, SQL query, transport boundary, and storage path underwent an independent dual-model security and privacy audit. Key enforced controls:
-
+- **Local review.** The UI defaults to loopback. It escapes stored text, loads no external assets, disables caching and framing, and checks a per-server CSRF token on both POST actions (64 KiB limit). Approval creates a new non-resident identity only. There are no lock endpoints. `--i-understand-lan-exposure` permits other bind addresses. HTTP has no login or encryption, so anyone who can reach the dashboard can review and change suggestions.
 - **Privilege Separation (`auto_enroll.py` ↔ `guard.py`):** Approving a pending identity suggestion never modifies `ArrivalGuard.allowlist` and refuses to attach new devices or face embeddings to an already-enrolled identity or resident unless a caller explicitly opts in with `allow_existing=True`.
 - **Authoritative Presence Contract (`presence.py`):** Missing samples never establish absence. Use an authoritative primary provider (Home Assistant or router association callback) to confirm `away` before enabling physical lock actuation; keep `LanArpPresenceProvider` for fast-return acceleration (`merge_lan_fast_path`) and visitor review.
 - **Synchronized Fail-Closed Actuation (`guard.py`):** `ArrivalGuard` serializes `evaluate()` and `actuate_async()` with an internal lock plus a cross-process file mutex (`actuator.lock`), persists both the 5-minute cooldown (`last-unlock`) and consumed absence episodes (`consumed-returns.json`) across restarts, and re-runs a live `revalidate_unlock()` callback immediately before writing.

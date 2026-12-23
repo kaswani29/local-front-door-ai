@@ -1,0 +1,69 @@
+# One Home Assistant automation (YAML editor). Replace all entity IDs and the
+# Frigate label. Use authenticated, access-controlled MQTT with trusted publishers.
+# Keep the enable switch off during setup. Test with a notification first.
+alias: Front door — verified resident arrival
+mode: single # Ignore overlapping updates during the relock interval.
+triggers:
+  - trigger: mqtt
+    topic: frigate/events
+
+conditions:
+  # Kill switch. Missing, unavailable or disabled always blocks the action.
+  - condition: state
+    entity_id: input_boolean.front_door_auto_unlock_enabled
+    state: "on"
+  # Only a known disarmed state passes, including after HA restarts.
+  - condition: state
+    entity_id: alarm_control_panel.home
+    state: disarmed
+  - condition: state
+    entity_id: input_select.house_mode
+    state: Home
+
+  # Ignore end events, stale frames, other cameras and people outside the porch.
+  # Reject strings and mappings even though Jinja can index both like lists.
+  - condition: template
+    value_template: >-
+      {% set event = trigger.payload_json | default({}) %}
+      {% set after = event.get('after') if event is mapping else none %}
+      {% set zones = after.get('current_zones') if after is mapping else none %}
+      {% set sub_label = after.get('sub_label') if after is mapping else none %}
+      {{ after is mapping and event.get('type') != 'end'
+         and event.get('type') in ['new', 'update']
+         and after.get('camera') == 'front_door' and after.get('label') == 'person'
+         and 0 <= as_timestamp(now()) - (after.get('frame_time') | float(0)) <= 15
+         and zones is sequence and zones is not string and zones is not mapping
+         and 'porch' in zones
+         and sub_label is sequence and sub_label is not string and sub_label is not mapping
+         and sub_label | length == 2 and sub_label[0] in ['resident_a']
+         and sub_label[1] is not boolean and 0.85 <= (sub_label[1] | float(0)) <= 1 }}
+
+  # Match the same allowlisted resident. Require a fresh return and independent
+  # confirmation of at least five minutes away from an authoritative tracker.
+  # Supply this binary sensor locally. It must expire within 180 seconds.
+  - condition: state
+    entity_id: binary_sensor.resident_a_confirmed_return
+    state: "on"
+  - condition: template
+    value_template: >-
+      {{ is_state('person.resident_a', 'home')
+         and 0 <= as_timestamp(now()) - as_timestamp(states.person.resident_a.last_changed) <= 180 }}
+  # One attempt per arrival window, even after the door has relocked.
+  - condition: template
+    value_template: >-
+      {{ this.attributes.last_triggered is none
+         or as_timestamp(now()) - as_timestamp(this.attributes.last_triggered) >= 300 }}
+  - condition: state
+    entity_id: lock.front_door
+    state: locked
+
+actions:
+  - action: lock.unlock
+    target:
+      entity_id: lock.front_door
+    continue_on_error: true # A timeout can still mean the door opened. Always try to relock.
+  - delay: "00:00:30"
+  - action: lock.lock
+    target:
+      entity_id: lock.front_door
+# HA restarts can interrupt a delay. Also enable hardware auto-relock if available.

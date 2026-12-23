@@ -37,3 +37,4 @@ config.json
 *.local.yml
 *.local.json
 .DS_Store
+/deploy/config/
