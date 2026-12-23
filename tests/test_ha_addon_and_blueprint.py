@@ -248,12 +248,34 @@ class IngressTests(unittest.TestCase):
     def request(self, path="/", *, data=None, expected=200, peer="127.0.0.1", local=None,
                 hosts=("localhost:8765",), prefixes=(), headers=(), declared_size=None):
         conn = http.client.HTTPConnection("localhost", 8765)
-        conn.sock, sock = socket.socketpair()
+        conn.sock, raw_sock = socket.socketpair()
         conn.sock.settimeout(5)
-        if local:
-            sock = Mock(wraps=sock)
-            sock.getsockname.return_value = (local, 8765)
-        self.server.process_request(sock, (peer, 1234))
+
+        class _GracefulSock:
+            def __init__(self, wrapped):
+                self._wrapped = wrapped
+
+            def __getattr__(self, name):
+                return getattr(self._wrapped, name)
+
+            def getsockname(self):
+                return (local, 8765) if local else self._wrapped.getsockname()
+
+            def close(self):
+                # Drain unread POST bytes before closing so Windows/Linux loopback TCP
+                # finishes delivering an early 400/403/404 response without sending RST.
+                try:
+                    self._wrapped.setblocking(False)
+                    self._wrapped.recv(65536)
+                except OSError:
+                    pass
+                try:
+                    self._wrapped.shutdown(socket.SHUT_WR)
+                except OSError:
+                    pass
+                self._wrapped.close()
+
+        sock = _GracefulSock(raw_sock)
         try:
             conn.putrequest("GET" if data is None else "POST", path, skip_host=True)
             for host in hosts:
@@ -267,11 +289,8 @@ class IngressTests(unittest.TestCase):
                 body = urlencode(data).encode()
                 conn.putheader("Content-Type", "application/x-www-form-urlencoded")
                 conn.putheader("Content-Length", str(len(body) if declared_size is None else declared_size))
-            try:
-                conn.endheaders(body)
-            except (BrokenPipeError, ConnectionResetError):
-                if body is None or expected < 400:
-                    raise
+            conn.endheaders(body)
+            self.server.process_request(sock, (peer, 1234))
             response = conn.getresponse()
             content = response.read().decode()
             self.assertEqual(response.status, expected, content[:200])
